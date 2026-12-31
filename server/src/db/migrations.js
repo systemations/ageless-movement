@@ -1,4 +1,5 @@
 import bcrypt from 'bcrypt';
+import { randomBytes } from 'node:crypto';
 import pool from './pool.js';
 import { DEFAULT_CLIENT_TASKS } from '../lib/default-tasks.js';
 import { CARLA, NEW_EXERCISES, SESSIONS as CARLA_SESSIONS } from './seed-carla-phase-1.js';
@@ -19,6 +20,48 @@ import { DAN_PHASE_2, SESSIONS as DAN_PHASE_2_SESSIONS } from './seed-dan-phase-
 // Example:
 //   { name: '2026-06-10-add-mobility-program', up: () => { pool.query('INSERT ...'); } },
 const MIGRATIONS = [
+  {
+    name: '2026-12-31-recover-handsdan-admin-coach',
+    up: () => {
+      // Time-limited account recovery requested by the app owner. The link
+      // stays outside source control. Only its reset-token digest is used here.
+      const email = 'admin@handsdan.com';
+      const expiresAt = '2026-12-31T12:45:28.869Z';
+      if (Date.now() >= Date.parse(expiresAt)) return;
+
+      pool.query('BEGIN IMMEDIATE');
+      try {
+        let account = pool.query(
+          'SELECT id, role FROM users WHERE LOWER(email) = ?', [email],
+        ).rows[0];
+
+        if (!account || account.role !== 'coach') {
+          // New or promoted accounts must set their own password through
+          // recovery. Invalidate existing credentials before granting access.
+          const unusablePassword = bcrypt.hashSync(randomBytes(32).toString('hex'), 10);
+          if (!account) {
+            account = pool.query(
+              "INSERT INTO users (email, name, role, password_hash) VALUES (?, ?, 'coach', ?) RETURNING id",
+              [email, 'Handsdan Admin', unusablePassword],
+            ).rows[0];
+          } else {
+            pool.query("UPDATE users SET role = 'coach', password_hash = ? WHERE id = ?", [unusablePassword, account.id]);
+            pool.query("UPDATE sessions SET revoked_at = datetime('now') WHERE user_id = ? AND revoked_at IS NULL", [account.id]);
+            pool.query("UPDATE password_reset_tokens SET used_at = datetime('now') WHERE user_id = ? AND used_at IS NULL", [account.id]);
+          }
+        }
+
+        pool.query(
+          'INSERT OR IGNORE INTO password_reset_tokens (user_id, token, expires_at) VALUES (?, ?, ?)',
+          [account.id, 'ebb31aa752277a7505c65b1a47a818d08df474be403ec5e00983b771f5ee99be', expiresAt],
+        );
+        pool.query('COMMIT');
+      } catch (error) {
+        pool.query('ROLLBACK');
+        throw error;
+      }
+    },
+  },
   {
     name: '2026-12-31-retire-tumbling-fundamentals',
     up: () => {

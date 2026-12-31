@@ -431,13 +431,21 @@ router.post('/reset-password', resetLimiter, async (req, res) => {
     }
 
     const hash = await bcrypt.hash(new_password, 10);
-    pool.query('UPDATE users SET password_hash = ? WHERE id = ?', [hash, row.user_id]);
-    // A reset means the user had lost access — kill every existing session.
-    pool.query("UPDATE sessions SET revoked_at = datetime('now') WHERE user_id = ? AND revoked_at IS NULL", [row.user_id]);
-    pool.query(
-      "UPDATE password_reset_tokens SET used_at = datetime('now') WHERE id = ?",
-      [row.id],
-    );
+    pool.query('BEGIN IMMEDIATE');
+    try {
+      const current = pool.query('SELECT used_at, expires_at FROM password_reset_tokens WHERE id = ?', [row.id]).rows[0];
+      if (!current || current.used_at || new Date(current.expires_at) < new Date()) {
+        pool.query('ROLLBACK');
+        return res.status(400).json({ error: 'Invalid or expired token' });
+      }
+      pool.query('UPDATE users SET password_hash = ? WHERE id = ?', [hash, row.user_id]);
+      pool.query("UPDATE sessions SET revoked_at = datetime('now') WHERE user_id = ? AND revoked_at IS NULL", [row.user_id]);
+      pool.query("UPDATE password_reset_tokens SET used_at = datetime('now') WHERE user_id = ? AND used_at IS NULL", [row.user_id]);
+      pool.query('COMMIT');
+    } catch (error) {
+      pool.query('ROLLBACK');
+      throw error;
+    }
     res.json({ ok: true });
   } catch (err) {
     console.error('Reset password error:', err);

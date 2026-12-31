@@ -1,20 +1,25 @@
-import { useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 
-// Reset-link landing page. Reads the one-time token from ?token=, takes a new
-// password, and posts to /api/auth/reset-password. Reached from the link in
-// the reset email (self-service forgot flow or coach-initiated reset).
+// Email links use the query string. Direct handoffs can use a fragment so the
+// token is sent to the server only when the password is submitted.
 
 export default function ResetPassword() {
   const [params] = useSearchParams();
-  const token = params.get('token') || '';
+  const [fragmentToken] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('token'));
+  const token = params.get('token') || fragmentToken || '';
 
   const [pw, setPw] = useState('');
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
   const [loading, setLoading] = useState(false);
-  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (fragmentToken) {
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+    }
+  }, [fragmentToken]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();

@@ -222,6 +222,26 @@ const MIGRATIONS = [
       }
     },
   },
+  {
+    name: '2026-12-31-use-rings-skill-cover-for-rings-1',
+    up: () => {
+      pool.query(`
+        UPDATE programs SET image_url = '/uploads/workout-covers/program-rings-1-false-grip.webp'
+        WHERE id = 17 AND title = 'AMS | Rings 1'
+          AND image_url = '/uploads/workout-covers/program-rings-dip.webp'
+      `);
+    },
+  },
+  {
+    name: '2026-12-31-use-kettlebell-swing-cover-for-conditioning',
+    up: () => {
+      pool.query(`
+        UPDATE programs SET image_url = '/uploads/workout-covers/program-conditioning-kettlebell-swing.webp'
+        WHERE id = 7 AND title = 'AMS | Conditioning'
+          AND image_url = '/uploads/workout-covers/program-conditioning-box-jump.webp'
+      `);
+    },
+  },
   // Bundled workout covers depend only on the base catalog, which is
   // installed before migrations run. Apply them ahead of client imports.
   {

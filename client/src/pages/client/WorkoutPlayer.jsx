@@ -6,6 +6,7 @@ import ExerciseThumb, { getExerciseLabel } from '../../components/ExerciseThumb'
 import { modal } from '../../components/Modal';
 import { invalidateTodayCache } from '../../components/EnhancedToday';
 import { invalidate } from '../../lib/apiCache';
+import { formatTargetWeight, formatLastLogged, prefillWeight } from '../../lib/prescribedWeight';
 
 // Block colour palette must match WorkoutBuilder admin and WorkoutOverview
 const BLOCK_COLORS = {
@@ -652,6 +653,17 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
               {formatExValue(currentEx)}
             </p>
           )}
+          {(formatTargetWeight(currentEx) || formatLastLogged(currentEx)) && (
+            <p style={{ fontSize: 13, marginTop: 4 }}>
+              {formatTargetWeight(currentEx) && (
+                <span style={{ color: 'var(--accent)', fontWeight: 700 }}>Target {formatTargetWeight(currentEx)}</span>
+              )}
+              {formatTargetWeight(currentEx) && formatLastLogged(currentEx) && <span style={{ color: 'var(--text-secondary)' }}> · </span>}
+              {formatLastLogged(currentEx) && (
+                <span style={{ color: 'var(--text-secondary)' }}>Last {formatLastLogged(currentEx)}</span>
+              )}
+            </p>
+          )}
         </div>
 
         {/* Logged sets for current exercise */}
@@ -890,10 +902,10 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
 }
 
 function LogExerciseModal({ exercise, onSave, onClose, existing }) {
-  const [sets, setSets] = useState(existing || Array.from({ length: exercise.sets || 3 }, () => ({ reps: parseInt(exercise.reps) || 10, weight: 0 })));
+  const [sets, setSets] = useState(existing || Array.from({ length: exercise.sets || 3 }, (_, i) => ({ reps: parseInt(exercise.reps) || 10, weight: prefillWeight(exercise, i) })));
   const [notes, setNotes] = useState('');
 
-  const addSet = () => setSets([...sets, { reps: parseInt(exercise.reps) || 10, weight: 0 }]);
+  const addSet = () => setSets([...sets, { reps: parseInt(exercise.reps) || 10, weight: sets.length ? (sets[sets.length - 1].weight || 0) : prefillWeight(exercise, 0) }]);
   const removeSet = (i) => {
     if (sets.length <= 1) return;
     setSets(sets.filter((_, idx) => idx !== i));
@@ -924,6 +936,11 @@ function LogExerciseModal({ exercise, onSave, onClose, existing }) {
         <div className="card-sm" style={{ marginBottom: 16 }}>
           <p style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Exercise</p>
           <p style={{ fontSize: 15, fontWeight: 600 }}>{exercise.name}</p>
+          {(formatTargetWeight(exercise) || formatLastLogged(exercise)) && (
+            <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
+              {[formatTargetWeight(exercise) && `Target ${formatTargetWeight(exercise)}`, formatLastLogged(exercise) && `Last ${formatLastLogged(exercise)}`].filter(Boolean).join(' · ')}
+            </p>
+          )}
         </div>
 
         {/* Sets */}

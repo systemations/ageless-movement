@@ -1391,7 +1391,7 @@ router.get('/clients/:id/workouts/:workoutId', authenticateToken, requireRole('c
 
     const templateExercises = pool.query(`
       SELECT we.id AS workout_exercise_id, we.exercise_id, we.order_index, we.sets, we.reps,
-        we.duration_secs, we.rest_secs, we.group_type, we.group_label, we.notes,
+        we.duration_secs, we.rest_secs, we.group_type, we.group_label, we.notes, we.prescribed_weight,
         e.name, e.thumbnail_url, e.body_part, e.equipment, e.demo_video_url,
         wem.tracking_type AS meta_tracking_type, wem.per_side AS meta_per_side,
         wem.tempo, wem.modality, wem.time_based, wem.duration_secs AS meta_duration_secs

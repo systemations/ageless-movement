@@ -1032,6 +1032,9 @@ const alterStatements = [
   // Covers uniform intervals, pyramids, alternating intensities, fartlek,
   // and straight steady state as degenerate cases.
   "ALTER TABLE workout_exercises ADD COLUMN interval_structure TEXT",
+  // Coach's target load for this exercise in this workout. Free text so it
+  // can hold "60", "57.5kg" or "bodyweight". NULL means no target set.
+  "ALTER TABLE workout_exercises ADD COLUMN prescribed_weight TEXT",
   // Per-alternative metric overrides. When a client swaps to an alt, the
   // workout player reads these; NULL falls back to the primary's values.
   "ALTER TABLE workout_exercise_alternates ADD COLUMN sets INTEGER",

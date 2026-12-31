@@ -6,6 +6,7 @@ import ExerciseDetailModal from '../../components/ExerciseDetailModal';
 import ExerciseThumb, { getExerciseLabel } from '../../components/ExerciseThumb';
 import FavButton from '../../components/FavButton';
 import WorkoutThumb from '../../components/WorkoutThumb';
+import { formatTargetWeight, formatLastLogged } from '../../lib/prescribedWeight';
 
 const BLOCK_COLORS = {
   standard: '#FF8C00',
@@ -91,6 +92,9 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
         out = {
           ...ex,
           name: swap.name,
+          // Target and history belong to the original exercise, not the swap
+          prescribed_weight: null,
+          last_logged: null,
           // Alt's own metric overrides win over the primary's
           reps: swap.reps || ex.reps,
           duration_secs: swap.duration_secs ?? ex.duration_secs,
@@ -251,6 +255,9 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
       out = {
         ...ex,
         name: swap.name,
+        // Target and history belong to the original exercise, not the swap
+        prescribed_weight: null,
+        last_logged: null,
         reps: swap.reps || ex.reps,
         duration_secs: swap.duration_secs ?? ex.duration_secs,
         meta_duration_secs: swap.duration_secs ?? ex.meta_duration_secs,
@@ -470,6 +477,17 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
                     {(ex.tempo || ex.modality) && (
                       <p style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 2 }}>
                         {[ex.tempo, ex.modality].filter(Boolean).join(' - ')}
+                      </p>
+                    )}
+                    {(formatTargetWeight(ex) || formatLastLogged(ex)) && (
+                      <p style={{ fontSize: 11, marginTop: 2 }}>
+                        {formatTargetWeight(ex) && (
+                          <span style={{ color: 'var(--accent)', fontWeight: 700 }}>Target {formatTargetWeight(ex)}</span>
+                        )}
+                        {formatTargetWeight(ex) && formatLastLogged(ex) && <span style={{ color: 'var(--text-tertiary)' }}> · </span>}
+                        {formatLastLogged(ex) && (
+                          <span style={{ color: 'var(--text-tertiary)' }}>Last {formatLastLogged(ex)}</span>
+                        )}
                       </p>
                     )}
                   </div>

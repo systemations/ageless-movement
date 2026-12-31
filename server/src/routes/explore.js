@@ -7,6 +7,36 @@ import { excludeHiddenDrafts } from '../lib/member-catalog.js';
 
 const router = Router();
 
+// Adds `last_logged` ({ date, sets: [{ set_number, reps, weight }] } or null)
+// to each exercise: what this user did the last time they logged it, on a
+// day before today. Lets the client show "last time" beside the coach's
+// target weight. Matched by exercise, across all workouts and programs.
+function attachLastLogged(userId, exercises) {
+  const cache = new Map();
+  return exercises.map((ex) => {
+    const exId = ex?.exercise_id;
+    if (!exId) return ex;
+    if (!cache.has(exId)) {
+      const last = pool.query(
+        `SELECT wl.id, wl.date FROM workout_logs wl
+          WHERE wl.user_id = ? AND wl.date < date('now')
+            AND EXISTS (SELECT 1 FROM exercise_logs el
+                         WHERE el.workout_log_id = wl.id AND el.exercise_id = ?)
+          ORDER BY wl.date DESC, wl.id DESC LIMIT 1`,
+        [userId, exId]
+      ).rows[0];
+      cache.set(exId, last ? {
+        date: last.date,
+        sets: pool.query(
+          'SELECT set_number, reps, weight FROM exercise_logs WHERE workout_log_id = ? AND exercise_id = ? ORDER BY set_number, id',
+          [last.id, exId]
+        ).rows,
+      } : null);
+    }
+    return { ...ex, last_logged: cache.get(exId) };
+  });
+}
+
 // A locked program is still browsable: it opens so the client can do the
 // FIRST session free, with the rest locked behind the tier that covers the
 // program. Rules:
@@ -590,7 +620,7 @@ router.get('/workouts/:id', authenticateToken, async (req, res) => {
       if (Array.isArray(exOverride)) {
         return res.json({
           workout: { ...workout.rows[0], ...(metaOverride || {}) },
-          exercises: exOverride,
+          exercises: attachLastLogged(req.user.id, exOverride),
           completed_today: completedToday,
           personalised: {
             is_override: true,
@@ -603,7 +633,7 @@ router.get('/workouts/:id', authenticateToken, async (req, res) => {
 
     res.json({
       workout: workout.rows[0],
-      exercises: exercisesWithAlts,
+      exercises: attachLastLogged(req.user.id, exercisesWithAlts),
       completed_today: completedToday,
     });
   } catch (err) {

@@ -17,6 +17,17 @@ Status legend (shared with SECURITY.md): ✅ Done · 🟡 In progress · ⬜ Ope
 
 ---
 
+## 2026-12-31
+
+### Feature
+- `[Feature]` **Target weight on workout exercises.** New `workout_exercises.prescribed_weight`
+  (text, so "60", "57.5kg" or "bodyweight" all work). The coach builder's existing weight
+  boxes now save (before, the value was dropped on save). Clients see "Target 60 kg" beside
+  "Last 57.5 kg x 5 (30 Dec)" on the workout overview, in the player and in the log sheet,
+  and the log sheet starts each set at the target (or last time's weight when no target is set).
+  `GET /api/explore/workouts/:id` now returns `last_logged` per exercise. Cloning a workout
+  keeps the target. Personalised (per client) workouts carry it too.
+
 ## 2026-06-16
 
 ### Feature

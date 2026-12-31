@@ -216,9 +216,9 @@ router.post('/programs/:programId/workouts/clone', authenticateToken, requireRol
   for (const we of exRows) {
     const newWe = pool.query(
       `INSERT INTO workout_exercises (workout_id, exercise_id, order_index, sets, reps,
-         duration_secs, rest_secs, group_type, group_label, notes)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-      [newId, we.exercise_id, we.order_index, we.sets, we.reps, we.duration_secs, we.rest_secs, we.group_type, we.group_label, we.notes]
+         duration_secs, rest_secs, group_type, group_label, notes, prescribed_weight)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      [newId, we.exercise_id, we.order_index, we.sets, we.reps, we.duration_secs, we.rest_secs, we.group_type, we.group_label, we.notes, we.prescribed_weight ?? null]
     );
     const newWeId = newWe.rows[0].id;
     const meta = pool.query('SELECT * FROM workout_exercise_meta WHERE workout_exercise_id = ?', [we.id]).rows[0];
@@ -291,10 +291,11 @@ router.patch('/exercises/:id/status', authenticateToken, requireRole('coach'), (
 
 // ===== WORKOUT EXERCISES (link exercises to workouts) =====
 router.post('/workouts/:id/exercises', authenticateToken, requireRole('coach'), (req, res) => {
-  const { exercise_id, order_index, sets, reps, duration_secs, rest_secs, group_type, group_label, notes, tempo, rir, rpe, per_side, modality, training_type, time_based, tracking_type, setwise_variation, secondary_tracking } = req.body;
+  const { exercise_id, order_index, sets, reps, duration_secs, rest_secs, group_type, group_label, notes, tempo, rir, rpe, per_side, modality, training_type, time_based, tracking_type, setwise_variation, secondary_tracking, prescribed_weight } = req.body;
+  const targetWeight = prescribed_weight == null ? null : (String(prescribed_weight).trim().slice(0, 40) || null);
   const result = pool.query(
-    'INSERT INTO workout_exercises (workout_id, exercise_id, order_index, sets, reps, duration_secs, rest_secs, group_type, group_label, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id',
-    [req.params.id, exercise_id, order_index || 0, sets || 3, reps || '10', duration_secs, rest_secs || 30, group_type, group_label, notes || null]
+    'INSERT INTO workout_exercises (workout_id, exercise_id, order_index, sets, reps, duration_secs, rest_secs, group_type, group_label, notes, prescribed_weight) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id',
+    [req.params.id, exercise_id, order_index || 0, sets || 3, reps || '10', duration_secs, rest_secs || 30, group_type, group_label, notes || null, targetWeight]
   );
   const weId = result.rows[0].id;
   // Always save meta row for new tracking fields

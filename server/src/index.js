@@ -120,6 +120,7 @@ if (config.IS_PROD) {
 // use multipart which multer handles separately with its own limit.
 // A whole training block (hundreds of exercise rows) is bigger than 1mb.
 app.use('/api/coach/clients/:id/blocks/import', express.json({ limit: '5mb' }));
+app.use('/api/content/programs/import', express.json({ limit: '5mb' }));
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: false, limit: '1mb' }));
 

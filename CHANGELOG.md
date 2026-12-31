@@ -20,6 +20,12 @@ Status legend (shared with SECURITY.md): ✅ Done · 🟡 In progress · ⬜ Ope
 ## 2026-12-31
 
 ### Feature
+- `[Feature]` **Import a plain program.** Fitness, Programs: "Import a program" loads the same
+  block file as a draft program with no client and no dates (new route
+  `POST /api/content/programs/import`). Parts that belong to one client are skipped and listed.
+  The importer now also stores a timed exercise's time as text in `reps` ("0:30"), so it
+  survives a save in the workout builder. The Programs page asks for up to 200 programs
+  (it was silently capped at the newest 50).
 - `[Feature]` **Block importer in the coach area.** Clients, open a client, Workout tab:
   load a whole training block from one block file (program, phases, workouts, enrolment,
   schedule, scans, bloods, nutrition framework, supplements, tests, optional profile targets).

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import ImageUpload from '../../components/ImageUpload';
+import BlockImportPanel from './BlockImportPanel';
 
 // Program preset blocks - clicking one of these pre-fills duration_weeks.
 // These are the common training cycle lengths we design programs around and
@@ -44,7 +45,9 @@ export default function ProgramBuilder({ onEditWorkout }) {
   const fetchAll = async () => {
     const headers = { Authorization: `Bearer ${token}` };
     const [p, w, e, t] = await Promise.all([
-      fetch('/api/content/programs', { headers }).then(r => r.json()),
+      // The list endpoint pages at 50 by default; ask for the most it allows so
+      // older programs do not drop off this page as the library grows.
+      fetch('/api/content/programs?limit=200', { headers }).then(r => r.json()),
       fetch('/api/content/workouts', { headers }).then(r => r.json()),
       fetch('/api/content/exercises', { headers }).then(r => r.json()),
       fetch('/api/content/tiers', { headers }).then(r => r.json()).catch(() => ({})),
@@ -742,6 +745,10 @@ export default function ProgramBuilder({ onEditWorkout }) {
           background: 'var(--accent)', color: '#fff', border: 'none', borderRadius: 10,
           padding: '10px 20px', fontSize: 14, fontWeight: 700, cursor: 'pointer',
         }}>+ New Program</button>
+      </div>
+
+      <div style={{ marginBottom: 20 }}>
+        <BlockImportPanel onImported={fetchAll} />
       </div>
 
       {/* Search + sort + group toggle */}

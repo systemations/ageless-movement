@@ -1,9 +1,15 @@
 # Block import
 
-Loads a whole training block for one client from one file. It replaces the
-one-off loader scripts.
+Loads a whole program from one file. It replaces the one-off loader scripts.
+The same file works in two places:
 
-Where: coach area, Clients, open a client, Workout tab, "Import a training block".
+- **A plain program.** Coach area, Fitness, Programs, "Import a program". Adds
+  the program, its phases and its workouts to the library as a draft. No
+  client, no dates. Members cannot see it until you publish it.
+- **A training block for one client.** Coach area, Clients, open a client,
+  Workout tab, "Import a training block". Adds the program as a private one for
+  that client, enrols them, and loads the dated parts: schedule, scans, bloods,
+  nutrition framework, supplements, tests and targets.
 
 ## How it behaves
 
@@ -18,13 +24,18 @@ Where: coach area, Clients, open a client, Workout tab, "Import a training block
   listed first. Exercise library problems are listed once the shape is right.
 - Imported workouts are normal workouts. Edit them afterwards in the workout
   builder (Fitness, Workouts).
-- Loading the same block again needs the "Replace the earlier load" tick. A
-  block cannot be replaced once the client has logged a session in it, because
-  the log would lose its workout. Edit it in the workout builder instead.
+- Loading the same title again needs the "Replace the earlier load" tick. A
+  load cannot be replaced once a session has been logged in it, because the log
+  would lose its workout. A plain program also cannot be replaced while a
+  client is enrolled in it. Edit it in the workout builder instead.
 
 ## What it writes
 
-A private program (hidden from Explore) with its phases and workouts, the
+As a plain program: a draft program with its phases and workouts, plus any new
+library exercises the file lists. The parts that belong to one client are
+skipped, and the check says which.
+
+As a client block: a private program (hidden from Explore) with its phases and workouts, the
 client's enrolment, the training block with its phases, calorie targets,
 weekly schedule, scans, blood tests, nutrition framework, supplements and
 tests. It adds new library exercises when the file lists them, and changes the
@@ -32,7 +43,9 @@ client's calorie and macro targets when the file has `profile_targets`.
 
 ## The file
 
-JSON, up to 4.5 MB. Only `format`, `block`, `phases` and `workouts` are needed.
+JSON, up to 4.5 MB. A client block needs `format`, `block` (with dates),
+`phases` and `workouts`. A plain program needs only `format`, `block` (title
+and `duration_weeks`) and `workouts`; dates are ignored and phases are optional.
 
 ```json
 {
@@ -92,7 +105,8 @@ JSON, up to 4.5 MB. Only `format`, `block`, `phases` and `workouts` are needed.
   `exercise_id`. A name that is not in the library must be listed under
   `new_exercises`.
 - **Reps or time.** Give `reps` (text, so "8", "6 to 8" or "10 each way" all
-  work) or `duration_secs`.
+  work) or `duration_secs`. A time is also stored as text ("0:30"), which is
+  how the workout builder shows and keeps it.
 - **Per side.** `per_side` is a short word shown after the reps, for example
   "side", "leg" or "arm". Leave it out for none. Do not also write "/side"
   in `reps`.
@@ -106,9 +120,13 @@ JSON, up to 4.5 MB. Only `format`, `block`, `phases` and `workouts` are needed.
 
 ## For developers
 
-- Route: `POST /api/coach/clients/:id/blocks/import` with
+- Client block: `POST /api/coach/clients/:id/blocks/import` with
   `{ block, dry_run, replace }`. Coach only, and only for a client that coach
-  owns. It is check-only unless `dry_run` is exactly `false`.
+  owns.
+- Plain program: `POST /api/content/programs/import` with
+  `{ block, dry_run, replace, publish }`. Coach only. Draft unless `publish`
+  is exactly `true`.
+- Both are check-only unless `dry_run` is exactly `false`.
 - Answer: `{ ok, dry_run, written, errors, warnings, needs_replace, backup, summary }`.
   HTTP 200 when ok, 422 when the file has problems.
 - Code: `server/src/lib/block-import.js`, screen

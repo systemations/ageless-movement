@@ -78,7 +78,8 @@ function ensureBlockTables() {
 // ---------------------------------------------------------------------------
 // Step 1: shape checks. No database access. Returns a cleaned copy.
 // ---------------------------------------------------------------------------
-export function validateBlockFile(file) {
+export function validateBlockFile(file, { mode = 'client' } = {}) {
+  const programMode = mode === 'program';
   const errors = [];
   const warnings = [];
   const err = (m) => { if (errors.length < 200) errors.push(m); };
@@ -93,9 +94,11 @@ export function validateBlockFile(file) {
   if (!title) err('block.title is missing.');
   const weeks = int(b.duration_weeks);
   if (!(weeks >= 1 && weeks <= MAX_WEEKS)) err(`block.duration_weeks must be a whole number from 1 to ${MAX_WEEKS}.`);
-  if (!isIsoDate(b.start_date)) err('block.start_date must be a date like 2027-01-04.');
-  if (!isIsoDate(b.end_date)) err('block.end_date must be a date like 2027-04-17.');
-  if (isIsoDate(b.start_date) && isIsoDate(b.end_date)) {
+  // A plain program has no dates. A client block needs both.
+  const needDates = !programMode;
+  if (needDates && !isIsoDate(b.start_date)) err('block.start_date must be a date like 2027-01-04.');
+  if (needDates && !isIsoDate(b.end_date)) err('block.end_date must be a date like 2027-04-17.');
+  if (needDates && isIsoDate(b.start_date) && isIsoDate(b.end_date)) {
     if (b.end_date < b.start_date) err('block.end_date is before block.start_date.');
     if (dayOfWeekUtc(b.start_date) !== 1) warn(`The block starts on ${b.start_date}, which is not a Monday. Day 1 of each week will fall on that weekday.`);
     if (weeks >= 1) {
@@ -108,7 +111,9 @@ export function validateBlockFile(file) {
   // ---- phases: every week belongs to exactly one phase
   const phases = [];
   const weekToPhase = new Map();
-  if (!Array.isArray(file.phases) || file.phases.length === 0) {
+  if (programMode && file.phases == null) {
+    // A plain program may have no phases.
+  } else if (!Array.isArray(file.phases) || file.phases.length === 0) {
     err('"phases" is missing. Add at least one phase that lists its weeks.');
   } else {
     file.phases.forEach((p, i) => {
@@ -332,6 +337,16 @@ export function validateBlockFile(file) {
     }
   }
 
+  // Parts that only make sense for one client. A plain program skips them.
+  if (programMode) {
+    const perClient = [
+      ['weekly_schedule', schedule.length], ['scans', scans.length], ['bloods', bloods.length], ['nutrition', nutrition ? 1 : 0],
+      ['supplements', supplements.length], ['tests', tests.length], ['profile_targets', profileTargets ? 1 : 0],
+    ].filter(([, n]) => n > 0).map(([k]) => k);
+    if (perClient.length) warn(`Skipped, because these belong to one client and this is a plain program: ${perClient.join(', ')}. Import the file from a client's Workout tab to load them.`);
+    if (b.start_date != null || b.end_date != null) warn('The dates in the file are ignored for a plain program.');
+  }
+
   const block = {
     title,
     name: str(b.name, 200) || title,
@@ -424,18 +439,42 @@ function findExisting(block, clientId, coachId) {
   ).rows.map((r) => r.id);
 }
 
-function replaceBlockers(programIds) {
+// The workout builder keeps a timed exercise's time as text in `reps` ("0:30")
+// and drops duration_secs when it saves. Writing both means the time survives
+// an edit in the builder.
+function timeText(secs) {
+  if (!secs) return null;
+  return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+}
+
+// A plain program loaded earlier under the same title by this coach. Programs
+// that back a client block are left to the client import.
+function findExistingProgram(block, coachId) {
+  const hasBlocks = tableExists('training_blocks');
+  return pool.query(
+    `SELECT p.id FROM programs p WHERE p.title = ? AND p.coach_id = ?
+       ${hasBlocks ? 'AND NOT EXISTS (SELECT 1 FROM training_blocks tb WHERE tb.program_id = p.id)' : ''}
+      ORDER BY p.id`,
+    [block.title, coachId],
+  ).rows.map((r) => r.id);
+}
+
+function replaceBlockers(programIds, maxEnrolled = 1) {
   const out = [];
   const count = (sql, id) => pool.query(sql, [id]).rows[0].n;
   for (const pid of programIds) {
     const logs = count('SELECT COUNT(*) AS n FROM workout_logs WHERE workout_id IN (SELECT id FROM workouts WHERE program_id = ?)', pid);
     if (logs) out.push(`${logs} logged session${logs === 1 ? ' already belongs' : 's already belong'} to this block. Replacing it would cut ${logs === 1 ? 'it' : 'them'} loose from ${logs === 1 ? 'its workout' : 'their workouts'}.`);
     const others = count('SELECT COUNT(DISTINCT user_id) AS n FROM client_programs WHERE program_id = ?', pid);
-    if (others > 1) out.push(`${others} clients are enrolled in this block's program. It can only be replaced when one client uses it.`);
+    if (others > maxEnrolled) {
+      out.push(maxEnrolled === 0
+        ? `${others} client${others === 1 ? ' is' : 's are'} enrolled in it. Replacing it would drop ${others === 1 ? 'that enrolment' : 'those enrolments'}.`
+        : `${others} clients are enrolled in this block's program. It can only be replaced when one client uses it.`);
+    }
     const chal = count('SELECT COUNT(*) AS n FROM challenge_workouts WHERE workout_id IN (SELECT id FROM workouts WHERE program_id = ?)', pid);
     if (chal) out.push(`${chal} of its workouts are used in a challenge.`);
     for (const t of ['weekly_meal_plans', 'meal_day_templates', 'swap_options']) {
-      if (!tableExists(t)) continue;
+      if (!tableExists(t) || !tableExists('training_blocks')) continue;
       const n = count(`SELECT COUNT(*) AS n FROM ${t} WHERE block_id IN (SELECT id FROM training_blocks WHERE program_id = ?)`, pid);
       if (n) out.push(`${n} meal plan row${n === 1 ? '' : 's'} (${t}) are tied to this block.`);
     }
@@ -446,7 +485,7 @@ function replaceBlockers(programIds) {
 function deleteExisting(programIds, block, clientId) {
   const run = (sql, params) => pool.query(sql, params);
   for (const pid of programIds) {
-    const blockIds = pool.query('SELECT id FROM training_blocks WHERE program_id = ?', [pid]).rows.map((r) => r.id);
+    const blockIds = clientId == null ? [] : pool.query('SELECT id FROM training_blocks WHERE program_id = ?', [pid]).rows.map((r) => r.id);
     for (const bid of blockIds) {
       run('DELETE FROM phase_calorie_targets WHERE block_phase_id IN (SELECT id FROM block_phases WHERE block_id = ?)', [bid]);
       for (const t of ['block_phases', 'weekly_schedule', 'scan_schedule', 'bloods_schedule', 'nutrition_frameworks']) {
@@ -463,6 +502,7 @@ function deleteExisting(programIds, block, clientId) {
     run('DELETE FROM program_phases WHERE program_id = ?', [pid]);
     run('DELETE FROM programs WHERE id = ?', [pid]);
   }
+  if (clientId == null) return;
   // Rows from loads made before supplements and tests carried a block link
   // (the one-off script marked supplements with notes = 'block:<title>').
   run("DELETE FROM supplements WHERE user_id = ? AND block_id IS NULL AND COALESCE(is_client_added, 0) = 0 AND notes = ?", [clientId, `block:${block.title}`]);
@@ -476,30 +516,37 @@ function deleteExisting(programIds, block, clientId) {
 // ---------------------------------------------------------------------------
 const DRY_RUN_ROLLBACK = Symbol('dry-run rollback');
 
-export function importBlock({ clientId, coachId, file, dryRun = true, replace = false }) {
-  const { errors, warnings, block } = validateBlockFile(file);
+export function importBlock({ mode = 'client', clientId = null, coachId, file, dryRun = true, replace = false, publish = false }) {
+  const programMode = mode === 'program';
+  const { errors, warnings, block } = validateBlockFile(file, { mode });
   const fail = (extra = {}) => ({ ok: false, dry_run: !!dryRun, written: false, errors, warnings, ...extra });
   if (!block) return fail();
 
-  const client = pool.query("SELECT id, name FROM users WHERE id = ? AND role = 'client'", [clientId]).rows[0];
-  if (!client) { errors.push('Client not found.'); return fail(); }
+  let client = null;
+  if (!programMode) {
+    client = pool.query("SELECT id, name FROM users WHERE id = ? AND role = 'client'", [clientId]).rows[0];
+    if (!client) { errors.push('Client not found.'); return fail(); }
+  }
 
   const { toCreate, noVideo } = resolveExercises(block, errors, warnings);
 
-  const existing = findExisting(block, clientId, coachId);
+  const existing = programMode ? findExistingProgram(block, coachId) : findExisting(block, clientId, coachId);
   let needsReplace = false;
   if (existing.length) {
     needsReplace = true;
-    const blockers = replaceBlockers(existing);
+    const blockers = replaceBlockers(existing, programMode ? 0 : 1);
+    const where = programMode ? 'in your programs' : 'for this client';
     if (blockers.length) {
-      errors.push(`"${block.title}" is already loaded for this client and cannot be replaced: ${blockers.join(' ')}`);
+      errors.push(`"${block.title}" is already loaded ${where} and cannot be replaced: ${blockers.join(' ')}`);
     } else if (!replace) {
-      errors.push(`"${block.title}" is already loaded for this client. Tick "Replace the earlier load of this block" to load it again.`);
+      errors.push(programMode
+        ? `A program called "${block.title}" is already in your programs. Tick "Replace the earlier load" to delete that one and load this file in its place.`
+        : `"${block.title}" is already loaded ${where}. Tick "Replace the earlier load" to load it again.`);
     }
   }
   if (errors.length) return fail({ needs_replace: needsReplace });
 
-  const overlap = !tableExists('training_blocks') ? [] : pool.query(
+  const overlap = (programMode || !tableExists('training_blocks')) ? [] : pool.query(
     `SELECT name, start_date, end_date FROM training_blocks
       WHERE user_id = ? AND start_date <= ? AND end_date >= ?
         AND (program_id IS NULL OR program_id NOT IN (${existing.map(() => '?').join(',') || 'NULL'}))`,
@@ -516,8 +563,8 @@ export function importBlock({ clientId, coachId, file, dryRun = true, replace = 
 
   try {
     pool.transaction(() => {
-      ensureBlockTables();
-      if (existing.length) deleteExisting(existing, block, clientId);
+      if (!programMode) ensureBlockTables();
+      if (existing.length) deleteExisting(existing, block, programMode ? null : clientId);
 
       // ---- new library exercises
       const newIds = new Map();
@@ -537,12 +584,16 @@ export function importBlock({ clientId, coachId, file, dryRun = true, replace = 
       };
 
       // ---- program and its phases
+      const contentStatus = (!programMode || publish) ? 'published' : 'draft';
       const perWeek = new Map();
       for (const w of block.workouts) perWeek.set(w.week, (perWeek.get(w.week) || 0) + 1);
       const workoutsPerWeek = block.workouts_per_week >= 1 ? block.workouts_per_week : Math.max(...perWeek.values());
       const programId = ins(
-        "INSERT INTO programs (coach_id, title, description, duration_weeks, workouts_per_week, visible, featured, status) VALUES (?, ?, ?, ?, ?, 0, 0, 'published')",
-        [coachId, block.title, block.description, block.duration_weeks, workoutsPerWeek],
+        'INSERT INTO programs (coach_id, title, description, duration_weeks, workouts_per_week, visible, featured, status) VALUES (?, ?, ?, ?, ?, ?, 0, ?)',
+        // A client block is a private program: published so it can be used,
+        // hidden so it never shows in Explore. A plain program is a draft
+        // (members cannot see it) until the coach publishes it.
+        [coachId, block.title, block.description, block.duration_weeks, workoutsPerWeek, programMode ? 1 : 0, contentStatus],
       );
       const phaseIds = block.phases.map((p, i) => ins(
         'INSERT INTO program_phases (program_id, phase_number, title, weeks) VALUES (?, ?, ?, ?)',
@@ -553,13 +604,13 @@ export function importBlock({ clientId, coachId, file, dryRun = true, replace = 
       let nExercises = 0;
       for (const w of block.workouts) {
         const workoutId = ins(
-          "INSERT INTO workouts (program_id, phase_id, week_number, day_number, title, description, duration_mins, intensity, workout_type, visible, status) VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, 'Medium'), ?, 1, 'published')",
-          [programId, phaseIds[block.weekToPhase.get(w.week)], w.week, w.day, w.title, w.description, w.duration_mins, w.intensity, w.workout_type],
+          "INSERT INTO workouts (program_id, phase_id, week_number, day_number, title, description, duration_mins, intensity, workout_type, visible, status) VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, 'Medium'), ?, 1, ?)",
+          [programId, phaseIds[block.weekToPhase.get(w.week)] ?? null, w.week, w.day, w.title, w.description, w.duration_mins, w.intensity, w.workout_type, contentStatus],
         );
         w.exercises.forEach((e, order) => {
           const weId = ins(
             'INSERT INTO workout_exercises (workout_id, exercise_id, order_index, sets, reps, duration_secs, rest_secs, group_type, group_label, notes, prescribed_weight) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [workoutId, exerciseIdFor(e), order, e.sets, e.reps, e.duration_secs, e.rest_secs, e.group_type, e.group_label, e.notes, e.prescribed_weight],
+            [workoutId, exerciseIdFor(e), order, e.sets, e.reps ?? timeText(e.duration_secs), e.duration_secs, e.rest_secs, e.group_type, e.group_label, e.notes, e.prescribed_weight],
           );
           pool.query(
             "INSERT INTO workout_exercise_meta (workout_exercise_id, tempo, rir, rpe, per_side, time_based, duration_secs, tracking_type, setwise_variation) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'fixed')",
@@ -569,12 +620,15 @@ export function importBlock({ clientId, coachId, file, dryRun = true, replace = 
         });
       }
 
-      // ---- enrolment and the block
+      // ---- enrolment and the block (client imports only)
+      let blockId = null;
+      let targetsSet = false;
+      if (!programMode) {
       pool.query(
         'INSERT INTO client_programs (user_id, program_id, current_week, current_day, started_at, completed_workouts, total_workouts) VALUES (?, ?, 1, 1, ?, 0, ?)',
         [clientId, programId, block.start_date, block.workouts.length],
       );
-      const blockId = ins(
+      blockId = ins(
         'INSERT INTO training_blocks (user_id, program_id, name, start_date, end_date, duration_weeks) VALUES (?, ?, ?, ?, ?, ?)',
         [clientId, programId, block.name, block.start_date, block.end_date, block.duration_weeks],
       );
@@ -617,7 +671,6 @@ export function importBlock({ clientId, coachId, file, dryRun = true, replace = 
       }
 
       // ---- profile targets (optional)
-      let targetsSet = false;
       if (block.profileTargets) {
         const t = block.profileTargets;
         const prof = pool.query('SELECT user_id FROM client_profiles WHERE user_id = ?', [clientId]).rows[0];
@@ -632,6 +685,8 @@ export function importBlock({ clientId, coachId, file, dryRun = true, replace = 
         }
       }
 
+      } // end client-only part
+
       // ---- read back what was written, inside the transaction
       const n = (sql, params) => pool.query(sql, params).rows[0].n;
       const got = {
@@ -640,18 +695,20 @@ export function importBlock({ clientId, coachId, file, dryRun = true, replace = 
         orphans: n('SELECT COUNT(*) AS n FROM workout_exercises we JOIN workouts w ON w.id = we.workout_id LEFT JOIN exercises e ON e.id = we.exercise_id WHERE w.program_id = ? AND e.id IS NULL', [programId]),
         meta: n('SELECT COUNT(*) AS n FROM workout_exercise_meta m JOIN workout_exercises we ON we.id = m.workout_exercise_id JOIN workouts w ON w.id = we.workout_id WHERE w.program_id = ?', [programId]),
         phases: n('SELECT COUNT(*) AS n FROM program_phases WHERE program_id = ?', [programId]),
-        block_phases: n('SELECT COUNT(*) AS n FROM block_phases WHERE block_id = ?', [blockId]),
+        block_phases: programMode ? 0 : n('SELECT COUNT(*) AS n FROM block_phases WHERE block_id = ?', [blockId]),
       };
-      const want = { workouts: block.workouts.length, workout_exercises: nExercises, orphans: 0, meta: nExercises, phases: block.phases.length, block_phases: block.phases.length };
+      const want = { workouts: block.workouts.length, workout_exercises: nExercises, orphans: 0, meta: nExercises, phases: block.phases.length, block_phases: programMode ? 0 : block.phases.length };
       for (const k of Object.keys(want)) {
         if (got[k] !== want[k]) throw new Error(`Import check failed: ${k} is ${got[k]}, expected ${want[k]}. Nothing was written.`);
       }
 
       summary = {
-        client: client.name,
+        mode: programMode ? 'program' : 'client',
+        client: client ? client.name : null,
+        status: contentStatus,
         title: block.title,
-        start_date: block.start_date,
-        end_date: block.end_date,
+        start_date: programMode ? null : block.start_date,
+        end_date: programMode ? null : block.end_date,
         weeks: block.duration_weeks,
         phases: got.phases,
         workouts: got.workouts,
@@ -659,12 +716,12 @@ export function importBlock({ clientId, coachId, file, dryRun = true, replace = 
         exercises_with_target_weight: block.workouts.reduce((a, w) => a + w.exercises.filter((e) => e.prescribed_weight).length, 0),
         new_exercises: toCreate.map((e) => e.name),
         exercises_without_video: noVideo.length,
-        schedule_rows: block.schedule.length,
-        scans: block.scans.length,
-        bloods: block.bloods.length,
-        nutrition_framework: !!block.nutrition,
-        supplements: block.supplements.length,
-        tests: block.tests.length,
+        schedule_rows: programMode ? 0 : block.schedule.length,
+        scans: programMode ? 0 : block.scans.length,
+        bloods: programMode ? 0 : block.bloods.length,
+        nutrition_framework: !programMode && !!block.nutrition,
+        supplements: programMode ? 0 : block.supplements.length,
+        tests: programMode ? 0 : block.tests.length,
         profile_targets_set: targetsSet,
         replaces_earlier_load: existing.length > 0,
         program_id: dryRun ? null : programId,

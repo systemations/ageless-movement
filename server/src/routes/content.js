@@ -3,6 +3,7 @@ import pool from '../db/pool.js';
 import { authenticateToken, requireRole, requireCoachOwnsClient } from '../middleware/auth.js';
 import { enforceTier } from '../middleware/tier.js';
 import { fetchVimeoThumbnail } from '../lib/vimeoOembed.js';
+import { importBlock } from '../lib/block-import.js';
 
 const router = Router();
 
@@ -54,6 +55,31 @@ router.post('/programs', authenticateToken, requireRole('coach'), (req, res) => 
     [req.user.id, title, description, duration_weeks || 8, workouts_per_week || 5, min_duration || '', max_duration || '', image_url || null, intro_video_url || null, tier_id || 1, status === 'published' ? 'published' : 'draft', category || null]
   );
   res.json({ program: result.rows[0] });
+});
+
+// Load a whole program (phases, workouts, exercises) from a block file. Same
+// file and rules as the client block import (BLOCK-IMPORT.md), minus the
+// per-client parts. Check-only unless dry_run is exactly false. The program
+// lands as a draft unless publish is true.
+router.post('/programs/import', authenticateToken, requireRole('coach'), (req, res) => {
+  try {
+    const { block, dry_run, replace, publish } = req.body || {};
+    const report = importBlock({
+      mode: 'program',
+      coachId: req.user.id,
+      file: block,
+      dryRun: dry_run !== false,
+      replace: replace === true,
+      publish: publish === true,
+    });
+    if (report.written) {
+      console.log(`[block-import] coach ${req.user.id} loaded program "${report.summary.title}": program ${report.summary.program_id}, ${report.summary.workouts} workouts, ${report.summary.status}, backup ${report.backup}`);
+    }
+    res.status(report.ok ? 200 : 422).json(report);
+  } catch (err) {
+    console.error('Program import error:', err);
+    res.status(500).json({ ok: false, written: false, errors: [`The import failed and nothing was written. (${err.message})`], warnings: [] });
+  }
 });
 
 router.put('/programs/:id', authenticateToken, requireRole('coach'), (req, res) => {

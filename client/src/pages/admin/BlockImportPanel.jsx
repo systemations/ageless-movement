@@ -2,9 +2,10 @@ import { useRef, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { modal } from '../../components/Modal';
 
-// Coach tool: load a whole training block for one client from a block file
-// (format in BLOCK-IMPORT.md). Picking a file only checks it. Nothing is
-// written until the coach presses Import and confirms.
+// Coach tool: load a block file (format in BLOCK-IMPORT.md). With a clientId
+// it loads a whole training block for that client. Without one it loads a
+// plain program into the library, as a draft. Picking a file only checks it.
+// Nothing is written until the coach presses Import and confirms.
 const MAX_FILE_BYTES = 4.5 * 1024 * 1024;
 
 const SUMMARY_ROWS = [
@@ -14,6 +15,8 @@ const SUMMARY_ROWS = [
   ['workout_exercises', 'Exercise rows'],
   ['exercises_with_target_weight', 'Rows with a target weight'],
   ['exercises_without_video', 'Exercises with no video'],
+];
+const CLIENT_ROWS = [
   ['schedule_rows', 'Weekly schedule rows'],
   ['scans', 'Scans'],
   ['bloods', 'Blood tests'],
@@ -23,6 +26,9 @@ const SUMMARY_ROWS = [
 
 export default function BlockImportPanel({ clientId, clientName, onImported }) {
   const { token } = useAuth();
+  const programMode = !clientId;
+  const url = programMode ? '/api/content/programs/import' : `/api/coach/clients/${clientId}/blocks/import`;
+  const rows = programMode ? SUMMARY_ROWS : [...SUMMARY_ROWS, ...CLIENT_ROWS];
   const fileRef = useRef(null);
   const [fileName, setFileName] = useState('');
   const [block, setBlock] = useState(null);
@@ -33,7 +39,7 @@ export default function BlockImportPanel({ clientId, clientName, onImported }) {
   const [done, setDone] = useState(null);
 
   const send = async (blockFile, { dryRun, replaceFlag }) => {
-    const res = await fetch(`/api/coach/clients/${clientId}/blocks/import`, {
+    const res = await fetch(url, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ block: blockFile, dry_run: dryRun, replace: replaceFlag }),
@@ -83,8 +89,10 @@ export default function BlockImportPanel({ clientId, clientName, onImported }) {
     if (!block || !report?.ok) return;
     const s = report.summary;
     const ok = await modal.confirm(
-      `Load "${s.title}" for ${clientName || 'this client'}? ${s.workouts} workouts, ${s.start_date} to ${s.end_date}.`
-      + (s.replaces_earlier_load ? ' This replaces the earlier load of the same block.' : '')
+      (programMode
+        ? `Add "${s.title}" to your programs as a draft? ${s.workouts} workouts over ${s.weeks} weeks. Members cannot see it until you publish it.`
+        : `Load "${s.title}" for ${clientName || 'this client'}? ${s.workouts} workouts, ${s.start_date} to ${s.end_date}.`)
+      + (s.replaces_earlier_load ? ' This replaces the earlier load.' : '')
       + ' A backup of the database is taken first.',
     );
     if (!ok) return;
@@ -117,10 +125,12 @@ export default function BlockImportPanel({ clientId, clientName, onImported }) {
     <div style={box}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <div>
-          <h3 style={{ fontSize: 15, fontWeight: 700, margin: 0 }}>Import a training block</h3>
+          <h3 style={{ fontSize: 15, fontWeight: 700, margin: 0 }}>{programMode ? 'Import a program' : 'Import a training block'}</h3>
           <p style={{ ...small, marginTop: 4 }}>
-            Loads a full block (phases, workouts, schedule, supplements, tests) from a block file.
-            Choosing a file only checks it. Workouts stay editable in the workout builder afterwards.
+            {programMode
+              ? 'Loads a whole program (phases, workouts, exercises) from a block file. It is added as a draft, with no client and no dates.'
+              : 'Loads a full block (phases, workouts, schedule, supplements, tests) from a block file.'}
+            {' '}Choosing a file only checks it. Workouts stay editable in the workout builder afterwards.
           </p>
         </div>
         <div>
@@ -138,7 +148,7 @@ export default function BlockImportPanel({ clientId, clientName, onImported }) {
       {done && (
         <div role="status" style={{ marginTop: 12, padding: 12, borderRadius: 10, border: '1px solid var(--accent-mint)' }}>
           <p style={{ fontSize: 13, fontWeight: 700, margin: 0 }}>
-            Loaded "{done.summary.title}" for {done.summary.client}: {done.summary.workouts} workouts, {done.summary.workout_exercises} exercise rows.
+            {programMode ? `Added "${done.summary.title}" as a ${done.summary.status}` : `Loaded "${done.summary.title}" for ${done.summary.client}`}: {done.summary.workouts} workouts, {done.summary.workout_exercises} exercise rows.
           </p>
           <p style={{ ...small, marginTop: 4 }}>Backup taken before the load: {done.backup}</p>
         </div>
@@ -158,17 +168,17 @@ export default function BlockImportPanel({ clientId, clientName, onImported }) {
       {report && report.needs_replace && (
         <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12, fontSize: 13, cursor: 'pointer' }}>
           <input type="checkbox" checked={replace} disabled={!!busy} onChange={(e) => toggleReplace(e.target.checked)} />
-          Replace the earlier load of this block
+          Replace the earlier load
         </label>
       )}
 
       {report && report.ok && s && (
         <div style={{ marginTop: 12 }}>
           <p style={{ fontSize: 13, fontWeight: 700, margin: 0 }}>
-            Ready to load "{s.title}" for {s.client}. {s.start_date} to {s.end_date}.
+            {programMode ? `Ready to add "${s.title}" to your programs as a draft.` : `Ready to load "${s.title}" for ${s.client}. ${s.start_date} to ${s.end_date}.`}
           </p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))', gap: 6, marginTop: 8 }}>
-            {SUMMARY_ROWS.map(([key, label]) => (
+            {rows.map(([key, label]) => (
               <div key={key} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12, padding: '6px 10px', borderRadius: 8, background: 'var(--bg-primary)' }}>
                 <span style={{ color: 'var(--text-secondary)' }}>{label}</span>
                 <strong>{s[key]}</strong>
@@ -192,7 +202,7 @@ export default function BlockImportPanel({ clientId, clientName, onImported }) {
           )}
           <div style={{ marginTop: 12 }}>
             <button type="button" onClick={runImport} disabled={!!busy} style={btn(true, !!busy)}>
-              {busy === 'import' ? 'Importing...' : s.replaces_earlier_load ? 'Replace and import block' : 'Import block'}
+              {busy === 'import' ? 'Importing...' : s.replaces_earlier_load ? 'Replace and import' : programMode ? 'Import program' : 'Import block'}
             </button>
           </div>
         </div>

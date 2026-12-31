@@ -53,6 +53,25 @@ const MIGRATIONS = [
       }
     },
   },
+  {
+    name: '2026-12-31-focus-handstand-program-covers',
+    up: () => {
+      const covers = [
+        [12, 'AMS | Handstand | Conditioning', 'handstand-straddle.jpg', 'handstand-parallettes.webp'],
+        [13, 'AMS | Handstand | Fundamentals', 'handstand-sunset.jpg', 'handstand-straight-line.webp'],
+        [14, 'AMS | Handstand | Technique', 'handstand-straddle.jpg', 'handstand-straddle-balance.webp'],
+        [25, 'Bodyweight | Handstands', 'handstand-sunset.jpg', 'handstand-straight-line.webp'],
+        [35, 'AMS Advanced | H2', 'handstand-sunset.jpg', 'handstand-parallettes.webp'],
+      ];
+
+      for (const [programId, title, previousCover, cover] of covers) {
+        pool.query(`
+          UPDATE programs SET image_url = ?
+          WHERE id = ? AND title = ? AND status = 'published' AND image_url = ?
+        `, [`/uploads/workout-covers/${cover}`, programId, title, `/programs/${previousCover}`]);
+      }
+    },
+  },
   // Seed the initial Terms / Privacy consent versions (SECURITY.md L8). The
   // copy still needs legal review — version dates let us prompt re-consent when
   // it changes. Idempotent via the UNIQUE(kind, version) constraint.

@@ -786,6 +786,10 @@ const alterStatements = [
   "ALTER TABLE supplements ADD COLUMN sort_order INTEGER DEFAULT 0",
   "ALTER TABLE supplements ADD COLUMN notes TEXT",
   "ALTER TABLE supplements ADD COLUMN is_client_added INTEGER DEFAULT 0",
+  // Which training block a coach-set supplement or test came from, so the
+  // block importer can replace exactly its own rows. NULL = not from a block.
+  "ALTER TABLE supplements ADD COLUMN block_id INTEGER",
+  "ALTER TABLE athlete_tests ADD COLUMN block_id INTEGER",
   // Group chat access control + read-only announcement mode.
   // visibility: 'invite_only' (explicit members), 'active_clients' (paid tier),
   // 'all_clients' (anyone logged in). chat_enabled=0 renders the CTA instead
@@ -2169,6 +2173,9 @@ try {
 
 // Helper to match pg-style query interface
 const pool = {
+  // Run `run` inside one transaction: commits when it returns, rolls back
+  // (and rethrows) when it throws.
+  transaction: (run) => db.transaction(run)(),
   query: (text, params = []) => {
     const isSelect = text.trim().toUpperCase().startsWith('SELECT');
     const isInsert = text.trim().toUpperCase().startsWith('INSERT');

@@ -4,6 +4,7 @@ import { modal } from '../../components/Modal';
 import MessageThread from '../client/MessageThread';
 import { parseDbDate } from '../../lib/dates';
 import WorkoutBuilder from './WorkoutBuilder';
+import BlockImportPanel from './BlockImportPanel';
 
 // ClientProfile - tabbed workspace shown when a coach clicks a client from
 // the ClientManager list. Tabs: Overview, Check-ins, Chats, Habits,
@@ -1417,6 +1418,7 @@ function WorkoutTab({ data }) {
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
+      <BlockImportPanel clientId={clientId} clientName={data.client?.name} />
       <Card title="Assigned workouts (this week)">
         {loading ? (
           <p style={{ fontSize: 13, color: 'var(--text-tertiary)', padding: 8 }}>Loading...</p>

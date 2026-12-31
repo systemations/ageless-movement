@@ -4,6 +4,7 @@ import { authenticateToken, requireRole, requireCoachOwnsClient, requireCoachOwn
 import { isBetaMode, setSetting } from '../lib/settings.js';
 import { config } from '../lib/config.js';
 import { sendEmail, passwordResetEmail } from '../lib/mailer.js';
+import { importBlock } from '../lib/block-import.js';
 
 const router = Router();
 
@@ -1433,6 +1434,32 @@ router.get('/clients/:id/workouts/:workoutId', authenticateToken, requireRole('c
 
 // Save (upsert) an override for this client + workout.
 // Body: { exercises: [...], meta?: {...}, coach_note?: string }
+// ─── Training block import ───────────────────────────────────────────────
+// POST /clients/:id/blocks/import  { block: <block file>, dry_run, replace }
+// Loads a whole training block for one client from a block file (format in
+// BLOCK-IMPORT.md). Check-only unless dry_run is exactly false, so a slip
+// can never write. A real run backs the database up first and writes in one
+// transaction. Always answers with a report the coach can read.
+router.post('/clients/:id/blocks/import', authenticateToken, requireRole('coach'), requireCoachOwnsClient('id'), (req, res) => {
+  try {
+    const { block, dry_run, replace } = req.body || {};
+    const report = importBlock({
+      clientId: Number(req.params.id),
+      coachId: req.user.id,
+      file: block,
+      dryRun: dry_run !== false,
+      replace: replace === true,
+    });
+    if (report.written) {
+      console.log(`[block-import] coach ${req.user.id} loaded "${report.summary.title}" for client ${req.params.id}: program ${report.summary.program_id}, ${report.summary.workouts} workouts, backup ${report.backup}`);
+    }
+    res.status(report.ok ? 200 : 422).json(report);
+  } catch (err) {
+    console.error('Block import error:', err);
+    res.status(500).json({ ok: false, written: false, errors: [`The import failed and nothing was written. (${err.message})`], warnings: [] });
+  }
+});
+
 router.put('/clients/:id/workouts/:workoutId/override', authenticateToken, requireRole('coach'), requireCoachOwnsClient('id'), (req, res) => {
   try {
     const { exercises, meta, coach_note } = req.body;

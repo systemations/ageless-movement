@@ -20,6 +20,14 @@ Status legend (shared with SECURITY.md): ✅ Done · 🟡 In progress · ⬜ Ope
 ## 2026-12-31
 
 ### Feature
+- `[Feature]` **Block importer in the coach area.** Clients, open a client, Workout tab:
+  load a whole training block from one block file (program, phases, workouts, enrolment,
+  schedule, scans, bloods, nutrition framework, supplements, tests, optional profile targets).
+  Choosing a file only checks it; a real import backs the database up first and writes in one
+  transaction. New route `POST /api/coach/clients/:id/blocks/import`, new columns
+  `supplements.block_id` and `athlete_tests.block_id`, new `pool.transaction` helper, and a
+  5mb body limit for that one route. Format and rules in [BLOCK-IMPORT.md](BLOCK-IMPORT.md).
+  Replaces the one-off loader scripts.
 - `[Feature]` **Target weight on workout exercises.** New `workout_exercises.prescribed_weight`
   (text, so "60", "57.5kg" or "bodyweight" all work). The coach builder's existing weight
   boxes now save (before, the value was dropped on save). Clients see "Target 60 kg" beside

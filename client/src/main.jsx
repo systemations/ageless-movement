@@ -3,6 +3,9 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import './styles/global.css';
 import { installNativeFetch, loadNativeToken, loadFileToken, configureNativeUI } from './lib/nativeApi';
+import { watchShortViewport } from './lib/shortViewport';
+
+watchShortViewport();
 
 // On native (Capacitor) builds, install the API base-URL + Bearer-token fetch
 // wrapper, load the stored token, and mint the file-access token BEFORE first

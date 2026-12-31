@@ -179,6 +179,11 @@ input, textarea, select {
   z-index: 100;
 }
 
+/* Set by lib/shortViewport.js: iOS already leaves an empty strip below the page. */
+.short-viewport .bottom-nav {
+  bottom: 8px;
+}
+
 /* When installed to the home screen (standalone), Safari's collapsing
    toolbar isn't in play - the only thing at the bottom is the home
    indicator. Restore the safe-area-inset offset + bottom-padding for

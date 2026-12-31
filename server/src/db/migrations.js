@@ -19,6 +19,40 @@ import { DAN_PHASE_2, SESSIONS as DAN_PHASE_2_SESSIONS } from './seed-dan-phase-
 // Example:
 //   { name: '2026-06-10-add-mobility-program', up: () => { pool.query('INSERT ...'); } },
 const MIGRATIONS = [
+  // Bundled workout covers depend only on the base catalog, which is
+  // installed before migrations run. Apply them ahead of client imports.
+  {
+    name: '2026-12-31-add-bodyweight-and-gymnastics-workout-covers',
+    up: () => {
+      // Each still comes from the linked exercise demo. The six Beginner
+      // Bodyweight sessions share Wrist Series, so each shows a different pose.
+      const covers = [
+        [56, 'Bodyweight - Beginner - Session 1', 361, 'beginner-bodyweight-01'],
+        [58, 'Bodyweight - Beginner - Session 3', 361, 'beginner-bodyweight-03'],
+        [60, 'Bodyweight - Beginner - Session 5', 361, 'beginner-bodyweight-05'],
+        [62, 'Bodyweight - Beginner - Session 7', 361, 'beginner-bodyweight-07'],
+        [64, 'Bodyweight - Beginner - Session 9', 361, 'beginner-bodyweight-09'],
+        [66, 'Bodyweight - Beginner - Session 11', 361, 'beginner-bodyweight-11'],
+        [51, 'Bodyweight - GST  Calisthenics - Session 1', 409, 'hollow-body-rocks'],
+        [1202, 'Rings | Beginner', 40, 'ring-row'],
+        [1203, 'Rings | Intermediate', 83, 'false-grip-chin-hold'],
+        [1210, 'Gymnastics Strength Fundamentals | Beginner', 254, 'shrimp-squat'],
+        [1211, 'Gymnastics Strength Fundamentals | Intermediate', 349, 'tuck-planche'],
+      ];
+
+      for (const [workoutId, title, exerciseId, filename] of covers) {
+        pool.query(`
+          UPDATE workouts SET image_url = ?
+          WHERE id = ? AND title = ? AND status = 'published'
+            AND COALESCE(TRIM(image_url), '') = ''
+            AND EXISTS (
+              SELECT 1 FROM workout_exercises
+              WHERE workout_id = workouts.id AND exercise_id = ?
+            )
+        `, [`/uploads/workout-covers/${filename}.webp`, workoutId, title, exerciseId]);
+      }
+    },
+  },
   // Seed the initial Terms / Privacy consent versions (SECURITY.md L8). The
   // copy still needs legal review — version dates let us prompt re-consent when
   // it changes. Idempotent via the UNIQUE(kind, version) constraint.

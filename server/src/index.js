@@ -136,6 +136,10 @@ app.use('/uploads', (req, res, next) => {
   return res.status(403).json({ error: 'Forbidden' });
 }, express.static(uploadsPath));
 
+// Serve version-controlled covers through the same file-access gate, so
+// installed native clients can load them using their existing file tokens.
+app.use('/uploads/workout-covers', express.static(path.join(__dirname, '..', 'assets', 'workout-covers')));
+
 // Global API rate limiter — a backstop against abuse (runaway client loops,
 // credential/token scraping, scripted DoS), NOT a throttle on normal use. A
 // data-heavy screen can fire dozens of calls per navigation, so the ceiling is

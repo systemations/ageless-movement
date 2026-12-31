@@ -6,7 +6,6 @@ import ExerciseDetailModal from '../../components/ExerciseDetailModal';
 import ExerciseThumb, { getExerciseLabel } from '../../components/ExerciseThumb';
 import FavButton from '../../components/FavButton';
 import WorkoutThumb from '../../components/WorkoutThumb';
-import WorkoutPreview from '../../components/WorkoutPreview';
 import { formatTargetWeight, formatLastLogged } from '../../lib/prescribedWeight';
 
 const BLOCK_COLORS = {
@@ -57,7 +56,6 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
   const [data, setData] = useState(null);
   const [showAlternatives, setShowAlternatives] = useState(null);
   const [playing, setPlaying] = useState(false);
-  const [showPreview, setShowPreview] = useState(false);
   const [showSchedule, setShowSchedule] = useState(false);
   const [scheduleDate, setScheduleDate] = useState(() => prefillScheduleDate || new Date().toISOString().split('T')[0]);
   const [scheduling, setScheduling] = useState(false);
@@ -154,10 +152,6 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
 
   const { workout, exercises } = data;
   const isFollowAlong = workout?.workout_type === 'follow_along';
-  const startWorkout = () => {
-    setShowPreview(false);
-    setPlaying(true);
-  };
 
   // Group exercises by group_label (A, B, C, D...) so supersets with different letters stay separate
   const groups = [];
@@ -399,25 +393,11 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
             Add to Schedule
           </button>
         ) : (
-          <button className="btn-primary" onClick={startWorkout} style={{ fontSize: 17, flex: 1 }}>
+          <button className="btn-primary" onClick={() => setPlaying(true)} style={{ fontSize: 17, flex: 1 }}>
             Start
           </button>
         )}
-        {data.preview_start_seconds != null && (
-          <button type="button" className="btn-secondary" onClick={() => setShowPreview(true)} style={{ paddingInline: 20 }}>
-            Preview clip
-          </button>
-        )}
       </div>
-
-      {showPreview && data.preview_start_seconds != null && (
-        <WorkoutPreview
-          workout={workout}
-          startSeconds={data.preview_start_seconds}
-          onClose={() => setShowPreview(false)}
-          onStart={previewMode ? undefined : startWorkout}
-        />
-      )}
 
       {/* Exercise List (skipped for follow-along workouts) */}
       {!isFollowAlong && groups.map((group, gi) => {

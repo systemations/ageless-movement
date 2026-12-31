@@ -2,7 +2,6 @@ import { Router } from 'express';
 import pool from '../db/pool.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { enforceTier, clientTierLevel } from '../middleware/tier.js';
-import { workoutPreviewStart } from '../lib/explore-previews.js';
 import { excludeHiddenDrafts } from '../lib/member-catalog.js';
 
 const router = Router();
@@ -616,10 +615,8 @@ router.get('/workouts/:id', authenticateToken, async (req, res) => {
       try { exOverride = JSON.parse(override.exercises_json); } catch { /* fall through to template */ }
       try { metaOverride = override.meta_json ? JSON.parse(override.meta_json) : null; } catch { /* noop */ }
       if (Array.isArray(exOverride)) {
-        const effectiveWorkout = { ...workout.rows[0], ...(metaOverride || {}) };
         return res.json({
-          workout: effectiveWorkout,
-          preview_start_seconds: workoutPreviewStart(effectiveWorkout),
+          workout: { ...workout.rows[0], ...(metaOverride || {}) },
           exercises: attachLastLogged(req.user.id, exOverride),
           completed_today: completedToday,
           personalised: {
@@ -633,7 +630,6 @@ router.get('/workouts/:id', authenticateToken, async (req, res) => {
 
     res.json({
       workout: workout.rows[0],
-      preview_start_seconds: workoutPreviewStart(workout.rows[0]),
       exercises: attachLastLogged(req.user.id, exercisesWithAlts),
       completed_today: completedToday,
     });

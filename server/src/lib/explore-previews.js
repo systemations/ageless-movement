@@ -1,6 +1,9 @@
 // Start times are selected from the actual workout videos. Checking the URL
 // prevents an old clip cue from being applied when a coach replaces a video.
 export const EXPLORE_PREVIEWS = new Map([
+  // The coach saves the unlisted link in the workout. Match the ID and
+  // require a privacy hash without storing that hash in the source tree.
+  [421, [/^https:\/\/vimeo\.com\/(?:manage\/videos\/)?1019919179\/[a-f0-9]+$/, 557]],
   [422, ['1019919243', 614]],
   [423, ['1019919195', 396]],
   [424, ['1019919224', 394]],
@@ -19,8 +22,11 @@ export const EXPLORE_PREVIEWS = new Map([
 
 export function exploreWorkoutPreview(workout) {
   const cue = EXPLORE_PREVIEWS.get(workout.item_id);
-  if (cue && workout.workout_type === 'follow_along' && workout.video_url === `https://vimeo.com/${cue[0]}`) {
-    return { video_url: workout.video_url, start_seconds: cue[1] };
-  }
-  return null;
+  if (!cue || workout.workout_type !== 'follow_along' || !workout.video_url) return null;
+
+  const [video, startSeconds] = cue;
+  const matches = video instanceof RegExp
+    ? video.test(workout.video_url)
+    : workout.video_url === `https://vimeo.com/${video}`;
+  return matches ? { video_url: workout.video_url, start_seconds: startSeconds } : null;
 }

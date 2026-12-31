@@ -8,6 +8,7 @@ import WorkoutThumb, { MiniThumb } from '../../components/WorkoutThumb';
 import EnhancedToday, { invalidateTodayCache } from '../../components/EnhancedToday';
 import NotificationPopup from '../../components/NotificationPopup';
 import { cachedGet } from '../../lib/apiCache';
+import { getWeekDates, localIso, weekLabel } from '../../lib/weekDates';
 import {
   ACTIVITY_LEVELS,
   EATING_STYLES,
@@ -31,18 +32,6 @@ if (typeof window !== 'undefined') {
     homeCache.weekSchedule = null;
     homeCache.athleteFeatures = null;
     homeCache.hasEnhancedToday = false;
-  });
-}
-
-function getWeekDates() {
-  const today = new Date();
-  const day = today.getDay();
-  const monday = new Date(today);
-  monday.setDate(today.getDate() - ((day + 6) % 7));
-  return Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(monday);
-    d.setDate(monday.getDate() + i);
-    return d;
   });
 }
 
@@ -87,9 +76,11 @@ export default function Home() {
     daily_checkin: true, weekly_checkin: true, supplement_reminder: true,
   });
   const today = new Date();
-  const weekDates = getWeekDates();
+  // 0 is this week, 1 next week, -1 last week.
+  const [weekOffset, setWeekOffset] = useState(0);
+  const weekDates = getWeekDates(weekOffset);
   const todayStr = today.toLocaleDateString('en-IE', { weekday: 'short', day: 'numeric', month: 'short' });
-  const todayIso = today.toISOString().split('T')[0];
+  const todayIso = localIso(today);
 
   useEffect(() => {
     fetchDashboard();
@@ -219,15 +210,17 @@ export default function Home() {
     }
   };
 
+  useEffect(() => { fetchWeekSchedule(); }, [weekOffset]);
+
   const fetchWeekSchedule = async () => {
     try {
-      const start = weekDates[0].toISOString().split('T')[0];
+      const start = localIso(weekDates[0]);
       const res = await fetch(`/api/schedule/week?start=${start}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.ok) {
         const data = await res.json();
-        homeCache.weekSchedule = data.week || {};
+        if (weekOffset === 0) homeCache.weekSchedule = data.week || {};
         setWeekSchedule(data.week || {});
       }
     } catch (err) {
@@ -548,15 +541,27 @@ export default function Home() {
 
       {/* Week Calendar Strip - pinned at the top. Tap a day to see prescribed workouts. */}
       <div className="card" style={{ padding: '12px 8px', marginBottom: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+          <button type="button" aria-label="Previous week" onClick={() => setWeekOffset(o => o - 1)} style={weekNavBtn}>‹</button>
+          <button
+            type="button"
+            onClick={() => setWeekOffset(0)}
+            disabled={weekOffset === 0}
+            style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', fontSize: 12, fontWeight: 700, cursor: weekOffset === 0 ? 'default' : 'pointer', padding: '4px 8px' }}
+          >
+            {weekLabel(weekDates)}{weekOffset !== 0 && <span style={{ color: 'var(--accent)' }}> · Back to this week</span>}
+          </button>
+          <button type="button" aria-label="Next week" onClick={() => setWeekOffset(o => o + 1)} style={weekNavBtn}>›</button>
+        </div>
         <div style={{ display: 'flex', justifyContent: 'space-around' }}>
           {weekDates.map((date, i) => {
-            const iso = date.toISOString().split('T')[0];
+            const iso = localIso(date);
             const isToday = date.toDateString() === today.toDateString();
             const scheduleEntry = weekSchedule[iso] || { count: 0, completed_count: 0, logged_count: 0, is_rest_day: false };
             const scheduledCount = scheduleEntry.count || 0;
             const loggedCount = scheduleEntry.logged_count || 0;
             const isRestDay = scheduleEntry.is_rest_day;
-            const hasActivity = weekActivity[i] || scheduledCount > 0 || loggedCount > 0;
+            const hasActivity = (weekOffset === 0 && weekActivity[i]) || scheduledCount > 0 || loggedCount > 0;
             return (
               <div
                 key={i}
@@ -1282,7 +1287,7 @@ export default function Home() {
             </p>
             <div style={{ display: 'flex', justifyContent: 'space-around', marginBottom: 20 }}>
               {weekDates.map((date, i) => {
-                const iso = date.toISOString().split('T')[0];
+                const iso = localIso(date);
                 const isOriginal = iso === movingWorkout.original_date;
                 const isSelected = iso === moveTarget;
                 return (
@@ -2268,4 +2273,9 @@ const nutModalField = {
   borderRadius: 10,
   color: 'var(--text-primary)',
   outline: 'none',
+};
+
+const weekNavBtn = {
+  width: 44, height: 32, borderRadius: 10, border: 'none', background: 'transparent',
+  color: 'var(--text-primary)', fontSize: 22, lineHeight: 1, cursor: 'pointer',
 };

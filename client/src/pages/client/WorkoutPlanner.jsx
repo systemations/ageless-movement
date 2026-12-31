@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { MiniThumb } from '../../components/WorkoutThumb';
 import { cachedGet } from '../../lib/apiCache';
+import { getWeekDates, localIso, weekLabel } from '../../lib/weekDates';
 
 const DAYS_SHORT = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -26,28 +27,18 @@ export default function WorkoutPlanner({ onBack, onSelectWorkout }) {
   const rowRefs = useRef({}); // date -> DOM element
 
   const today = new Date();
-  const weekDates = getWeekDates();
+  // 0 is this week, 1 next week, -1 last week.
+  const [weekOffset, setWeekOffset] = useState(0);
+  const weekDates = getWeekDates(weekOffset);
 
-  useEffect(() => { fetchData(); }, []);
-
-  function getWeekDates() {
-    const t = new Date();
-    const monday = new Date(t);
-    monday.setDate(t.getDate() - ((t.getDay() + 6) % 7));
-    return Array.from({ length: 7 }, (_, i) => {
-      const d = new Date(monday);
-      d.setDate(monday.getDate() + i);
-      return d;
-    });
-  }
+  useEffect(() => { fetchData(); }, [weekOffset]);
 
   const fetchData = async () => {
     try {
       // Fetch week schedule from the schedule API (respects reschedules)
-      const start = weekDates[0].toISOString().split('T')[0];
       const byDate = {};
       for (const date of weekDates) {
-        const iso = date.toISOString().split('T')[0];
+        const iso = localIso(date);
         const res = await fetch(`/api/schedule?date=${iso}`, {
           headers: { Authorization: `Bearer ${token}` },
         });
@@ -243,6 +234,20 @@ export default function WorkoutPlanner({ onBack, onSelectWorkout }) {
         <div style={{ width: 36 }} />
       </div>
 
+      {/* Week switcher */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 }}>
+        <button type="button" aria-label="Previous week" onClick={() => setWeekOffset(o => o - 1)} style={weekNavBtn}>‹</button>
+        <div style={{ textAlign: 'center' }}>
+          <p style={{ fontSize: 14, fontWeight: 700 }}>{weekLabel(weekDates)}</p>
+          {weekOffset !== 0 && (
+            <button type="button" onClick={() => setWeekOffset(0)} style={{ background: 'none', border: 'none', color: 'var(--accent)', fontSize: 12, fontWeight: 700, cursor: 'pointer', padding: '2px 8px' }}>
+              Back to this week
+            </button>
+          )}
+        </div>
+        <button type="button" aria-label="Next week" onClick={() => setWeekOffset(o => o + 1)} style={weekNavBtn}>›</button>
+      </div>
+
       {/* Hint */}
       <p style={{ fontSize: 11, color: 'var(--text-tertiary)', textAlign: 'center', marginBottom: 8 }}>
         Hold and drag a workout to move it to another day
@@ -250,7 +255,7 @@ export default function WorkoutPlanner({ onBack, onSelectWorkout }) {
 
       {/* Weekly workout list */}
       {weekDates.map((date, i) => {
-        const iso = date.toISOString().split('T')[0];
+        const iso = localIso(date);
         const isToday = date.toDateString() === today.toDateString();
         const dayWorkouts = weekSchedule[iso] || [];
         const isOver = dragOverDate === iso && dragging?.fromDate !== iso;
@@ -423,9 +428,9 @@ export default function WorkoutPlanner({ onBack, onSelectWorkout }) {
               {dropConfirm.workout.title}
             </p>
             <p style={{ fontSize: 13, color: 'var(--text-tertiary)', marginBottom: 16 }}>
-              {DAYS_SHORT[weekDates.findIndex(d => d.toISOString().split('T')[0] === dropConfirm.fromDate)]}
+              {DAYS_SHORT[weekDates.findIndex(d => localIso(d) === dropConfirm.fromDate)]}
               {' '}&#8594;{' '}
-              {DAYS_SHORT[weekDates.findIndex(d => d.toISOString().split('T')[0] === dropConfirm.toDate)]}
+              {DAYS_SHORT[weekDates.findIndex(d => localIso(d) === dropConfirm.toDate)]}
             </p>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -540,3 +545,8 @@ export default function WorkoutPlanner({ onBack, onSelectWorkout }) {
     </div>
   );
 }
+
+const weekNavBtn = {
+  width: 44, height: 44, borderRadius: 12, border: '1px solid var(--divider)', background: 'transparent',
+  color: 'var(--text-primary)', fontSize: 22, lineHeight: 1, cursor: 'pointer',
+};

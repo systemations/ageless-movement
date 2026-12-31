@@ -20,6 +20,13 @@ Status legend (shared with SECURITY.md): ✅ Done · 🟡 In progress · ⬜ Ope
 ## 2026-12-31
 
 ### Fix
+- `[Fix]` **Calendar days load the right date in the morning.** The Home week strip and the
+  Workout Planner built each day's date with `toISOString()`, which is UTC. East of Greenwich
+  (before 11:00 in Sydney) every tile loaded the day before it. They now use the local calendar
+  date (`client/src/lib/weekDates.js`).
+- `[Feature]` **Look at other weeks.** The Home week strip and the Workout Planner have previous
+  and next week arrows and a "Back to this week" link, so a client can see a block before it
+  starts.
 - `[Fix]` **Blocks loaded by the old loader scripts now survive the workout builder.** One-time
   migration `2026-12-31-fix-legacy-block-exercise-rows`: for workouts of programs that back a
   training block, timed exercises get their time as text in `reps` ("0:30"), "/side" is taken

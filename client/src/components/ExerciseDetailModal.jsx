@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { getVimeoEmbedUrl } from './VimeoEmbed';
 
 export default function ExerciseDetailModal({
@@ -11,6 +11,17 @@ export default function ExerciseDetailModal({
   const [isMuted, setIsMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const videoContainerRef = useRef(null);
+
+  // Hold the page behind still while this is open. Otherwise swipes move the
+  // workout list instead, and it shows through at the bottom on iPhone.
+  useEffect(() => {
+    const els = [document.documentElement, document.body];
+    const previous = els.map(el => [el.style.overflow, el.style.overscrollBehavior]);
+    els.forEach(el => { el.style.overflow = 'hidden'; el.style.overscrollBehavior = 'none'; });
+    return () => els.forEach((el, i) => {
+      [el.style.overflow, el.style.overscrollBehavior] = previous[i];
+    });
+  }, []);
 
   const embedUrl = exercise.demo_video_url
     ? getVimeoEmbedUrl(exercise.demo_video_url, { autoplay: true, loop: true, muted: isMuted })
@@ -50,10 +61,10 @@ export default function ExerciseDetailModal({
       display: 'flex', flexDirection: 'column',
     }} onClick={onClose}>
       <div style={{
-        // minHeight 0 keeps this inside the overlay so the info panel scrolls to its
-        // end. Don't size it with 100vh: in the iPhone home-screen app that is
-        // taller than the visible area and hides the last part.
-        flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column',
+        // In the iPhone home-screen app the inset:0 overlay runs past the visible
+        // area, so cap the height or the last part cannot be scrolled into view.
+        flex: 1, minHeight: 0, maxHeight: 'min(100vh, 100dvh)',
+        display: 'flex', flexDirection: 'column',
         // Fixed inset:0 overlays bypass .app-shell's notch padding, so clear the
         // status bar here or it covers the Back button.
         background: '#000', paddingTop: 'env(safe-area-inset-top, 0px)',
@@ -133,7 +144,10 @@ export default function ExerciseDetailModal({
         {!isFullscreen && (
           <div style={{
             flex: 1, background: 'var(--bg-primary)', overflow: 'auto',
-            padding: '20px 16px 32px', borderRadius: '20px 20px 0 0', marginTop: -16,
+            // Spare room so the last card still clears the bottom edge if iPhone
+            // reports the height too tall.
+            padding: '20px 16px calc(48px + env(safe-area-inset-top, 0px) + env(safe-area-inset-bottom, 0px))',
+            overscrollBehavior: 'contain', borderRadius: '20px 20px 0 0', marginTop: -16,
             position: 'relative',
           }}>
             <h2 style={{ fontSize: 22, fontWeight: 800, marginBottom: 16 }}>{exercise.name}</h2>

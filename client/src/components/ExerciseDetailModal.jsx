@@ -22,7 +22,9 @@ export default function ExerciseDetailModal({
     const container = videoContainerRef.current;
     if (!container) return;
 
-    if (!document.fullscreenElement) {
+    // Go by our own state: iPhone has no fullscreen API for a div, so
+    // document.fullscreenElement is never set there and could not be toggled off.
+    if (!isFullscreen) {
       // Try standard fullscreen API
       if (container.requestFullscreen) {
         container.requestFullscreen();
@@ -33,9 +35,9 @@ export default function ExerciseDetailModal({
       }
       setIsFullscreen(true);
     } else {
-      if (document.exitFullscreen) {
+      if (document.fullscreenElement) {
         document.exitFullscreen();
-      } else if (document.webkitExitFullscreen) {
+      } else if (document.webkitFullscreenElement) {
         document.webkitExitFullscreen();
       }
       setIsFullscreen(false);
@@ -49,6 +51,9 @@ export default function ExerciseDetailModal({
     }} onClick={onClose}>
       <div style={{
         flex: 1, display: 'flex', flexDirection: 'column', maxHeight: '100vh',
+        // Fixed inset:0 overlays bypass .app-shell's notch padding, so clear the
+        // status bar here or it covers the Back button.
+        background: '#000', paddingTop: 'env(safe-area-inset-top, 0px)',
       }} onClick={e => e.stopPropagation()}>
 
         {/* Video / Image area */}

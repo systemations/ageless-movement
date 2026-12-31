@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useSearchParams, useNavigate } from 'react-router-dom';
+import { useSearchParams, useNavigate, useLocation } from 'react-router-dom';
 import { BookmarkIcon, SearchIcon } from '../../components/Icons';
 import FavButton from '../../components/FavButton';
 import { useAuth } from '../../context/AuthContext';
@@ -54,16 +54,16 @@ export default function Explore() {
   const { token } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  // ?tab=Workouts|Nutrition lets other pages deep-link into a specific tab
-  // (e.g. Favourites' "Browse recipes" jumps straight to Nutrition).
-  const initialTab = tabs.includes(searchParams.get('tab')) ? searchParams.get('tab') : 'Workouts';
-  const [activeTab, setActiveTab] = useState(initialTab);
-  const [selectedCourse, setSelectedCourse] = useState(null);
-  const [selectedProgram, setSelectedProgram] = useState(null);
-  const [selectedWorkout, setSelectedWorkout] = useState(null);
-  const [selectedChallenge, setSelectedChallenge] = useState(null);
-  const [selectedRecipeId, setSelectedRecipeId] = useState(null);
-  const [selectedMealPlanId, setSelectedMealPlanId] = useState(null);
+  const location = useLocation();
+  const activeTab = tabs.includes(searchParams.get('tab')) ? searchParams.get('tab') : 'Workouts';
+  const selectedProgram = Number(searchParams.get('program'));
+  const selectedWorkout = Number(searchParams.get('workout'));
+  const selectedCourse = Number(searchParams.get('course'));
+  const selectedChallenge = Number(searchParams.get('challenge'));
+  const selectedMealPlanId = Number(searchParams.get('meal'));
+  const exerciseBrowserSection = searchParams.get('exercises');
+  const showChallengesList = searchParams.has('challenges');
+  const selectedExercise = location.state?.exercise;
   const [apiData, setApiData] = useState(null);
   const [challenges, setChallenges] = useState([]);
   // Locked-tap triggers the tier comparison modal. We pass the item title
@@ -101,10 +101,6 @@ export default function Explore() {
     setMealEnrolling(null);
     setTimeout(() => setMealToast(null), 2400);
   };
-  const [selectedExercise, setSelectedExercise] = useState(null);
-  const [exerciseBrowserSection, setExerciseBrowserSection] = useState(null);
-  const [showChallengesList, setShowChallengesList] = useState(false);
-  const [seeAllSection, setSeeAllSection] = useState(null);
   // Top-of-Explore search across workouts, programs, courses, exercises, recipes.
   const [searchTerm, setSearchTerm] = useState('');
   const [searchResults, setSearchResults] = useState(null);
@@ -124,13 +120,31 @@ export default function Explore() {
     return () => clearTimeout(t);
   }, [searchTerm, token]);
 
+  const sectionId = searchParams.get('section');
+  const seeAllSection = sectionId === 'meal-schedules'
+    ? { id: sectionId, title: 'Meal Schedules', content_type: 'meal_plan', items: mealSchedules }
+    : apiData?.sections?.find(section => String(section.id) === sectionId);
+
+  const setActiveTab = (tab) => {
+    setSearchParams(tab === 'Workouts' ? {} : { tab }, { replace: true, state: location.state });
+  };
+
+  const openDetail = (detail, id, state = {}) => {
+    const query = new URLSearchParams(activeTab === 'Nutrition' ? { tab: activeTab } : {});
+    query.set(detail, String(id));
+    navigate(`/explore?${query}`, { state });
+  };
+
+  const closeDetail = () => {
+    if (window.history.state?.idx > 0) navigate(-1);
+    else navigate(activeTab === 'Nutrition' ? '/explore?tab=Nutrition' : '/explore', { replace: true });
+  };
+
   const openSearchResult = (type, item) => {
     setSearchTerm('');
     setSearchResults(null);
-    if (type === 'workout') navigate(`/explore?workout=${item.id}`);
-    else if (type === 'program') navigate(`/explore?program=${item.id}`);
-    else if (type === 'course') navigate(`/explore?course=${item.id}`);
-    else if (type === 'exercise') setSelectedExercise(item);
+    if (['workout', 'program', 'course'].includes(type)) openDetail(type, item.id);
+    else if (type === 'exercise') openDetail('exercise', item.id, { exercise: item });
     else if (type === 'recipe') { setActiveTab('Nutrition'); setRecipeSearchSeed(item.title); }
   };
 
@@ -149,42 +163,14 @@ export default function Explore() {
       .then(d => { if (d) setMealSchedules(d.schedules || []); });
   }, [token]);
 
-  // Open a specific program / workout / course when navigated with
-  // ?program=<id>, ?workout=<id> or ?course=<id>. CourseDetail refetches
-  // by id so passing a stub object is enough.
-  useEffect(() => {
-    const programId = searchParams.get('program');
-    const workoutId = searchParams.get('workout');
-    const courseId = searchParams.get('course');
-    if (programId) setSelectedProgram(Number(programId));
-    if (workoutId) setSelectedWorkout(Number(workoutId));
-    if (courseId) setSelectedCourse({ id: Number(courseId) });
-  }, [searchParams]);
-
-  const closeProgram = () => {
-    setSelectedProgram(null);
-    if (searchParams.get('program')) {
-      searchParams.delete('program');
-      setSearchParams(searchParams, { replace: true });
-    }
-  };
-
-  const closeWorkout = () => {
-    if (searchParams.get('workout')) {
-      // User came via deep link (e.g. from Home page) -- go back to where they were
-      navigate(-1);
-    } else {
-      setSelectedWorkout(null);
-    }
-  };
-
   if (selectedWorkout) {
     const from = searchParams.get('from');
     const prefillDate = searchParams.get('date');
     return (
       <WorkoutOverview
+        key={selectedWorkout}
         workoutId={selectedWorkout}
-        onBack={closeWorkout}
+        onBack={closeDetail}
         previewMode={from === 'calendar'}
         prefillScheduleDate={prefillDate}
       />
@@ -199,8 +185,8 @@ export default function Explore() {
       <>
         <ProgramDetail
           programId={selectedProgram}
-          onBack={closeProgram}
-          onSelectWorkout={setSelectedWorkout}
+          onBack={closeDetail}
+          onSelectWorkout={(id) => openDetail('workout', id)}
           onLocked={(w, prog) => openTiersModal({ title: prog?.title || w.title })}
         />
         <PlansModal
@@ -213,31 +199,26 @@ export default function Explore() {
   }
 
   if (selectedCourse) {
-    return <CourseDetail course={selectedCourse} onBack={() => {
-      setSelectedCourse(null);
-      if (searchParams.get('course')) {
-        searchParams.delete('course');
-        setSearchParams(searchParams, { replace: true });
-      }
-    }} />;
+    return <CourseDetail key={selectedCourse} course={{ id: selectedCourse }} onBack={closeDetail} />;
   }
 
   if (selectedChallenge) {
-    return <ChallengeDetail challengeId={selectedChallenge} onBack={() => setSelectedChallenge(null)} />;
+    return <ChallengeDetail challengeId={selectedChallenge} onBack={closeDetail} />;
   }
 
   if (exerciseBrowserSection) {
-    return <ExerciseBrowser initialFilter={exerciseBrowserSection} onBack={() => setExerciseBrowserSection(null)} />;
+    return <ExerciseBrowser initialFilter={exerciseBrowserSection} onBack={closeDetail} />;
   }
+
   if (seeAllSection) {
     return (
       <>
         <SeeAllGrid
           section={seeAllSection}
-          onBack={() => setSeeAllSection(null)}
-          onOpenProgram={(id) => { setSeeAllSection(null); setSelectedProgram(id); }}
-          onOpenWorkout={(id) => { setSeeAllSection(null); setSelectedWorkout(id); }}
-          onOpenMealPlan={(id) => { setSeeAllSection(null); setSelectedMealPlanId(id); }}
+          onBack={closeDetail}
+          onOpenProgram={(id) => openDetail('program', id)}
+          onOpenWorkout={(id) => openDetail('workout', id)}
+          onOpenMealPlan={(id) => openDetail('meal', id)}
           onEnrollMealPlan={enrollMealPlan}
           mealEnrollingId={mealEnrolling}
           mealToast={mealToast}
@@ -257,7 +238,7 @@ export default function Explore() {
     return (
       <div style={{ minHeight: '100vh', background: 'var(--bg-primary)', paddingBottom: 100 }}>
         <div style={{ padding: '16px 16px 0', display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20 }}>
-          <button onClick={() => setShowChallengesList(false)} style={{
+          <button onClick={closeDetail} style={{
             width: 36, height: 36, borderRadius: '50%', background: 'var(--accent)',
             display: 'flex', alignItems: 'center', justifyContent: 'center', border: 'none', flexShrink: 0,
           }}>
@@ -274,7 +255,7 @@ export default function Explore() {
             return (
               <div
                 key={ch.id}
-                onClick={() => { setShowChallengesList(false); setSelectedChallenge(ch.id); }}
+                onClick={() => openDetail('challenge', ch.id)}
                 style={{
                   cursor: 'pointer', borderRadius: 14, overflow: 'hidden',
                   background: 'var(--bg-card)', position: 'relative',
@@ -322,7 +303,7 @@ export default function Explore() {
       <div>
         <div style={{ padding: '16px 16px 0' }}>
           <button
-            onClick={() => setSelectedMealPlanId(null)}
+            onClick={closeDetail}
             style={{
               width: 40, height: 40, borderRadius: '50%', background: 'var(--bg-card)',
               border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
@@ -487,7 +468,7 @@ export default function Explore() {
                       return (
                         <div
                           key={course.id}
-                          onClick={() => course.item_locked ? openTiersModal(course) : setSelectedCourse(course)}
+                          onClick={() => course.item_locked ? openTiersModal(course) : openDetail('course', course.id)}
                           style={{
                             width: '100%', borderRadius: 14, overflow: 'hidden', cursor: 'pointer',
                             background: 'var(--bg-card)', display: 'flex', flexDirection: 'column',
@@ -555,13 +536,13 @@ export default function Explore() {
                   <div className="section-header">
                     <h2
                       style={{ fontSize: 16, cursor: itemCount > 4 ? 'pointer' : 'default' }}
-                      onClick={() => { if (itemCount > 4) setSeeAllSection(section); }}
+                      onClick={() => { if (itemCount > 4) openDetail('section', section.id); }}
                     >
                       {section.title}
                     </h2>
                     {itemCount > 4 && (
                       <button
-                        onClick={() => setSeeAllSection(section)}
+                        onClick={() => openDetail('section', section.id)}
                         style={{ background: 'none', border: 'none', color: 'var(--accent)', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
                       >
                         See all
@@ -576,7 +557,7 @@ export default function Explore() {
                       return (
                         <div
                           key={item.id}
-                          onClick={() => setSelectedProgram(item.item_id)}
+                          onClick={() => openDetail('program', item.item_id)}
                           style={{
                             width: CARD_W, minWidth: CARD_W, maxWidth: CARD_W, borderRadius: 14, overflow: 'hidden', cursor: 'pointer', background: 'var(--bg-card)',
                             position: 'relative', display: 'flex', flexDirection: 'column', flexShrink: 0,
@@ -615,13 +596,13 @@ export default function Explore() {
                   <div className="section-header">
                     <h2
                       style={{ fontSize: 16, cursor: itemCount > 4 ? 'pointer' : 'default' }}
-                      onClick={() => { if (itemCount > 4) setSeeAllSection(section); }}
+                      onClick={() => { if (itemCount > 4) openDetail('section', section.id); }}
                     >
                       {section.title}
                     </h2>
                     {itemCount > 4 && (
                       <button
-                        onClick={() => setSeeAllSection(section)}
+                        onClick={() => openDetail('section', section.id)}
                         style={{ background: 'none', border: 'none', color: 'var(--accent)', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
                       >
                         See all
@@ -637,7 +618,7 @@ export default function Explore() {
                     {section.items.map((item) => (
                       <div
                         key={item.id}
-                        onClick={() => item.item_locked ? openTiersModal(item) : setSelectedWorkout(item.item_id)}
+                        onClick={() => item.item_locked ? openTiersModal(item) : openDetail('workout', item.item_id)}
                         style={{ width: 150, minWidth: 150, maxWidth: 150, flexShrink: 0, cursor: 'pointer', position: 'relative' }}
                       >
                         <div style={{ width: 150, marginBottom: 8, position: 'relative', borderRadius: 12, overflow: 'hidden' }}>
@@ -670,7 +651,7 @@ export default function Explore() {
               return (
                 <div key={section.id} style={{ marginBottom: 24 }}>
                   <div
-                    onClick={() => setExerciseBrowserSection('All')}
+                    onClick={() => openDetail('exercises', 'All')}
                     style={{
                       background: 'linear-gradient(135deg, #1B6B3A, #0D9488)',
                       borderRadius: 14, padding: '24px 20px', cursor: 'pointer',
@@ -694,7 +675,7 @@ export default function Explore() {
           {challenges.length > 0 && (
             <div style={{ marginBottom: 24 }}>
               <div
-                onClick={() => setShowChallengesList(true)}
+                onClick={() => openDetail('challenges', 1)}
                 style={{
                   background: 'linear-gradient(135deg, #7C3AED, #4338CA)',
                   borderRadius: 14, padding: '24px 20px', cursor: 'pointer',
@@ -724,11 +705,11 @@ export default function Explore() {
               <div className="section-header" style={{ marginTop: 0 }}>
                 <h2
                   style={{ fontSize: 16, cursor: tappable ? 'pointer' : 'default' }}
-                  onClick={() => { if (tappable) setSeeAllSection(mealSection); }}
+                  onClick={() => { if (tappable) openDetail('section', mealSection.id); }}
                 >Meal Schedules</h2>
                 {tappable && (
                   <button
-                    onClick={() => setSeeAllSection(mealSection)}
+                    onClick={() => openDetail('section', mealSection.id)}
                     style={{ background: 'none', border: 'none', color: 'var(--accent)', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
                   >See all</button>
                 )}
@@ -737,7 +718,7 @@ export default function Explore() {
                 {mealSchedules.map(sched => (
                   <div
                     key={sched.id}
-                    onClick={() => sched.locked ? openTiersModal({ title: 'Meal Schedules' }) : setSelectedMealPlanId(sched.id)}
+                    onClick={() => sched.locked ? openTiersModal({ title: 'Meal Schedules' }) : openDetail('meal', sched.id)}
                     style={{
                       minWidth: 240, maxWidth: 240, cursor: 'pointer',
                       borderRadius: 14, overflow: 'hidden', background: 'var(--bg-card)', flexShrink: 0,
@@ -805,11 +786,11 @@ export default function Explore() {
                   <div className="section-header" style={{ marginTop: 0 }}>
                     <h2
                       style={{ fontSize: 16, cursor: tappable ? 'pointer' : 'default' }}
-                      onClick={() => { if (tappable) setSeeAllSection(section); }}
+                      onClick={() => { if (tappable) openDetail('section', section.id); }}
                     >{section.title}</h2>
                     {tappable && (
                       <button
-                        onClick={() => setSeeAllSection(section)}
+                        onClick={() => openDetail('section', section.id)}
                         style={{ background: 'none', border: 'none', color: 'var(--accent)', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
                       >See all</button>
                     )}
@@ -931,7 +912,7 @@ export default function Explore() {
 
     {/* Exercise detail modal */}
     {selectedExercise && (
-      <ExerciseDetailModal exercise={selectedExercise} onClose={() => setSelectedExercise(null)} showDemoStill />
+      <ExerciseDetailModal exercise={selectedExercise} onClose={closeDetail} showDemoStill keepTabsVisible />
     )}
 
     {/* Pricing modal - mirrors the first-login plan screen, opens when

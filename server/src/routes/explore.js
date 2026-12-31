@@ -533,12 +533,15 @@ router.get('/workouts/:id', authenticateToken, async (req, res) => {
 
     const exercises = pool.query(`
       SELECT we.*, e.name, e.description, e.demo_video_url, e.thumbnail_url, e.body_part, e.equipment,
+        stills.wide_url AS demo_still_url,
         wem.tracking_type AS meta_tracking_type, wem.setwise_variation, wem.secondary_tracking,
         wem.tempo, wem.modality, wem.per_side AS meta_per_side, wem.rir, wem.rpe,
         wem.training_type, wem.time_based, wem.duration_secs AS meta_duration_secs
       FROM workout_exercises we
       JOIN exercises e ON we.exercise_id = e.id
       LEFT JOIN workout_exercise_meta wem ON wem.workout_exercise_id = we.id
+      LEFT JOIN exercise_demo_stills stills
+        ON stills.exercise_id = e.id AND stills.source_url = e.demo_video_url
       WHERE we.workout_id = ?
       ORDER BY we.order_index
     `, [req.params.id]);

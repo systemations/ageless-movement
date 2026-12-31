@@ -42,7 +42,7 @@ const fadeSlideStyle = {
   animation: 'fadeSlideIn 0.3s ease-out forwards',
 };
 
-export default function EnhancedToday({ features, onNavigateWorkout, onNavigateNutrition, onActiveBlock, onEditTargets, mealPlan }) {
+export default function EnhancedToday({ features, date, onNavigateWorkout, onNavigateNutrition, onActiveBlock, onEditTargets, mealPlan }) {
   const { token } = useAuth();
   const [today, setToday] = useState(todayCache.today);
   const [loading, setLoading] = useState(!todayCache.today);
@@ -55,14 +55,15 @@ export default function EnhancedToday({ features, onNavigateWorkout, onNavigateN
   // If we have cached data, signal the parent immediately so its layout
   // (e.g. hasEnhancedToday) doesn't flash the non-enhanced branch on remount.
   useEffect(() => {
-    if (todayCache.today && onActiveBlock) {
+    if (todayCache.today?.date === date && onActiveBlock) {
       const c = todayCache.today;
       onActiveBlock(!!c.block || (c.workouts?.length > 0));
     }
-  }, []);
+  }, [date]);
 
   useEffect(() => {
     if (!token) return;
+    let active = true;
     const fetchToday = async () => {
       try {
         // Send the browser's IANA timezone so the server resolves "today"
@@ -75,6 +76,7 @@ export default function EnhancedToday({ features, onNavigateWorkout, onNavigateN
         });
         if (res.ok) {
           const data = await res.json();
+          if (!active || data.date !== date) return;
           todayCache.today = data;
           setToday(data);
           if (onActiveBlock) onActiveBlock(!!data?.block || (data?.workouts?.length > 0));
@@ -83,14 +85,13 @@ export default function EnhancedToday({ features, onNavigateWorkout, onNavigateN
       setLoading(false);
     };
     const fetchCheckin = async () => {
-      const todayDate = new Date().toISOString().split('T')[0];
       try {
-        const res = await fetch(`/api/athlete/checkin?date=${todayDate}`, {
+        const res = await fetch(`/api/athlete/checkin?date=${date}`, {
           headers: { Authorization: `Bearer ${token}` },
         });
         if (res.ok) {
           const data = await res.json();
-          setCheckinData(data.metrics || {});
+          if (active) setCheckinData(data.metrics || {});
         }
       } catch (err) { /* ignore */ }
     };
@@ -98,10 +99,13 @@ export default function EnhancedToday({ features, onNavigateWorkout, onNavigateN
     fetchCheckin();
     const onInvalidate = () => fetchToday();
     window.addEventListener('athlete-today-invalidate', onInvalidate);
-    return () => window.removeEventListener('athlete-today-invalidate', onInvalidate);
-  }, [token]);
+    return () => {
+      active = false;
+      window.removeEventListener('athlete-today-invalidate', onInvalidate);
+    };
+  }, [token, date]);
 
-  if (loading) return null;
+  if (loading || today?.date !== date) return null;
   // Render Sessions card even when there's no training block (e.g. client
   // self-enrolled in a program via Explore) as long as we have workouts.
   if (!today?.block && (!today?.workouts || today.workouts.length === 0)) return null;
@@ -405,23 +409,10 @@ export default function EnhancedToday({ features, onNavigateWorkout, onNavigateN
           <div style={{ padding: '16px 18px 14px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16, gap: 8 }}>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <h3
-                  onClick={onEditTargets}
-                  style={{
-                    fontSize: 17, fontWeight: 800, letterSpacing: -0.3,
-                    cursor: onEditTargets ? 'pointer' : 'default',
-                  }}
-                >
-                  Targets
-                  {onEditTargets && (
-                    <span style={{
-                      fontSize: 10, fontWeight: 700, color: 'var(--text-tertiary)',
-                      marginLeft: 8, letterSpacing: 0.6,
-                    }}>
-                      EDIT →
-                    </span>
-                  )}
-                </h3>
+                <div className="nutrition-targets-heading">
+                  <h3>Nutrition targets</h3>
+                  {onEditTargets && <button type="button" className="edit-targets" onClick={onEditTargets}>Edit targets</button>}
+                </div>
                 {subtitle && (
                   <p style={{
                     fontSize: 11, color: 'var(--text-tertiary)', marginTop: 2,

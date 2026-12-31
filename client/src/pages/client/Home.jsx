@@ -40,6 +40,8 @@ export default function Home() {
   const navigate = useNavigate();
   const location = useLocation();
   const { favourites } = useFavourites() || { favourites: [] };
+  const [todayIso, setTodayIso] = useState(() => localIso(new Date()));
+  const timezoneQuery = new URLSearchParams({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' });
   const [dashboard, setDashboard] = useState(homeCache.dashboard);
   // Onboarding checklist status - controls whether Today's Tasks hides.
   // Today's Tasks only appears once the 5 first-action tasks are done.
@@ -80,16 +82,34 @@ export default function Home() {
   const [weekOffset, setWeekOffset] = useState(0);
   const weekDates = getWeekDates(weekOffset);
   const todayStr = today.toLocaleDateString('en-IE', { weekday: 'short', day: 'numeric', month: 'short' });
-  const todayIso = localIso(today);
 
   useEffect(() => {
-    fetchDashboard();
-    fetchWeekSchedule();
     fetchAthleteFeatures();
     fetchNotifications();
     fetchOnboardingStatus();
     fetchPrefs();
   }, []);
+
+  useEffect(() => {
+    fetchDashboard();
+    const refreshDay = () => {
+      const date = localIso(new Date());
+      if (date !== todayIso) setTodayIso(date);
+      else if (!document.hidden) fetchDashboard();
+    };
+    const now = new Date();
+    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const timer = setTimeout(refreshDay, midnight - now);
+    window.addEventListener('focus', refreshDay);
+    window.addEventListener('athlete-today-invalidate', fetchDashboard);
+    document.addEventListener('visibilitychange', refreshDay);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('focus', refreshDay);
+      window.removeEventListener('athlete-today-invalidate', fetchDashboard);
+      document.removeEventListener('visibilitychange', refreshDay);
+    };
+  }, [todayIso, token]);
 
   // Pull the user's reminder toggles. Missing keys mean "default ON" so
   // existing rows in client_profiles.reminder_preferences with only a
@@ -210,7 +230,7 @@ export default function Home() {
     }
   };
 
-  useEffect(() => { fetchWeekSchedule(); }, [weekOffset]);
+  useEffect(() => { fetchWeekSchedule(); }, [weekOffset, todayIso]);
 
   const fetchWeekSchedule = async () => {
     try {
@@ -393,11 +413,12 @@ export default function Home() {
 
   const fetchDashboard = async () => {
     try {
-      const res = await fetch('/api/dashboard', {
+      const res = await fetch(`/api/dashboard?${timezoneQuery}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.ok) {
         const data = await res.json();
+        if (data.date !== localIso(new Date())) return;
         homeCache.dashboard = data;
         setDashboard(data);
         setTasks(data.tasks || []);
@@ -411,7 +432,7 @@ export default function Home() {
     // Optimistic update
     setTasks(prev => prev.map(t => t.id === taskId ? { ...t, completed: !t.completed } : t));
     try {
-      await fetch(`/api/dashboard/tasks/${taskId}/toggle`, {
+      await fetch(`/api/dashboard/tasks/${taskId}/toggle?${timezoneQuery}`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -443,14 +464,20 @@ export default function Home() {
 
   const addWater = async (amount) => {
     try {
-      const res = await fetch('/api/dashboard/water', {
+      const res = await fetch(`/api/dashboard/water?${timezoneQuery}`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ amount_ml: amount }),
       });
       if (res.ok) {
         const data = await res.json();
-        setDashboard(prev => ({ ...prev, water: data.total }));
+        if (data.date === dashboard?.date) {
+          setDashboard(prev => prev?.date === data.date ? { ...prev, water: data.total } : prev);
+          if (homeCache.dashboard?.date === data.date) homeCache.dashboard.water = data.total;
+        } else {
+          setTodayIso(localIso(new Date()));
+          fetchDashboard();
+        }
       }
     } catch (err) {
       console.error(err);
@@ -462,14 +489,20 @@ export default function Home() {
     const n = parseInt(stepInput, 10);
     if (!Number.isFinite(n) || n < 0) { setStepInput(''); setShowStepInput(false); return; }
     try {
-      const res = await fetch('/api/dashboard/steps', {
+      const res = await fetch(`/api/dashboard/steps?${timezoneQuery}`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ steps: n }),
       });
       if (res.ok) {
         const data = await res.json();
-        setDashboard(prev => ({ ...prev, steps: data.total }));
+        if (data.date === dashboard?.date) {
+          setDashboard(prev => prev?.date === data.date ? { ...prev, steps: data.total } : prev);
+          if (homeCache.dashboard?.date === data.date) homeCache.dashboard.steps = data.total;
+        } else {
+          setTodayIso(localIso(new Date()));
+          fetchDashboard();
+        }
       }
     } catch (err) {
       console.error(err);
@@ -478,16 +511,21 @@ export default function Home() {
     setShowStepInput(false);
   };
 
+  const currentDashboard = dashboard?.date === todayIso ? dashboard : null;
   const completedTasks = tasks.filter(t => t.completed).length;
   const profile = dashboard?.profile || {};
   const streak = dashboard?.streak || { current_streak: 0, best_streak: 0 };
-  const nutrition = dashboard?.nutrition || { calories: 0, protein: 0, fat: 0, carbs: 0 };
-  const waterAmount = dashboard?.water || 0;
-  const stepsAmount = dashboard?.steps || 0;
+  const nutrition = currentDashboard?.nutrition || { calories: 0, protein: 0, fat: 0, carbs: 0 };
+  const waterAmount = currentDashboard?.water || 0;
+  const stepsAmount = currentDashboard?.steps || 0;
   const activeProgram = dashboard?.activeProgram;
-  const todayWorkout = dashboard?.todayWorkout;
-  const todayMealPlan = dashboard?.todayMealPlan;
-  const weekActivity = dashboard?.weekActivity || Array(7).fill(false);
+  const todayWorkout = currentDashboard?.todayWorkout;
+  const programStart = activeProgram?.started_at?.slice(0, 10);
+  const futureStart = programStart && programStart > todayIso
+    ? new Date(programStart + 'T12:00:00').toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'short' })
+    : null;
+  const todayMealPlan = currentDashboard?.todayMealPlan;
+  const weekActivity = currentDashboard?.weekActivity || Array(7).fill(false);
 
   const completionPct = activeProgram && activeProgram.total_workouts > 0
     ? Math.round((activeProgram.completed_workouts / activeProgram.total_workouts) * 100)
@@ -750,6 +788,7 @@ export default function Home() {
       {athleteFeatures && (
         <EnhancedToday
           features={athleteFeatures}
+          date={todayIso}
           mealPlan={prefs.meal_logging !== false ? todayMealPlan : null}
           onNavigateWorkout={(workoutId) => navigate(`/explore?workout=${workoutId}`)}
           onNavigateNutrition={(tab) => navigate(`/nutrition${tab ? `?tab=${encodeURIComponent(tab)}` : ''}`)}
@@ -1416,7 +1455,12 @@ export default function Home() {
             )}
           </div>
         </div>
-      ) : dashboard ? (
+      ) : currentDashboard && futureStart ? (
+        <div className="card">
+          <p style={{ fontWeight: 700 }}>Your program starts {futureStart}</p>
+          <p style={{ marginTop: 4, fontSize: 13, color: 'var(--text-secondary)' }}>{activeProgram.program_title}</p>
+        </div>
+      ) : currentDashboard ? (
         <div
           className="card"
           onClick={() => navigate('/explore')}
@@ -1453,16 +1497,11 @@ export default function Home() {
           is free for everyone; EnhancedToday's card takes over once a block
           is active. Hidden if BMR isn't set yet (the prompt card shows then). */}
       {!hasEnhancedToday && profile?.calorie_target ? (
-        <div
-          className="card"
-          onClick={() => navigate('/profile?section=nutrition')}
-          style={{ marginTop: 12, cursor: 'pointer' }}
-        >
-          <h3 style={{ fontSize: 17, fontWeight: 800, marginBottom: 2 }}>
-            Daily Targets
-            <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-tertiary)', marginLeft: 8, letterSpacing: 0.6 }}>EDIT →</span>
-          </h3>
-          <p style={{ fontSize: 11, color: 'var(--text-tertiary)', marginBottom: 12 }}>Based on your details. Editable any time.</p>
+        <div className="card" style={{ marginTop: 12 }}>
+          <div className="nutrition-targets-heading">
+            <h3>Nutrition targets</h3>
+            <button type="button" className="edit-targets" onClick={() => navigate('/profile?section=nutrition')}>Edit targets</button>
+          </div>
           <div style={{ fontSize: 34, fontWeight: 800, color: 'var(--accent)', lineHeight: 1 }}>
             {profile.calorie_target.toLocaleString()}
             <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-tertiary)', marginLeft: 4 }}>kcal</span>
@@ -1484,11 +1523,7 @@ export default function Home() {
         </div>
       ) : null}
 
-      {/* Daily Targets card was here. Removed 2026-04-29: it duplicated
-          EnhancedToday's "Targets" card (both showed the same BMR-
-          derived kcal + macros). The Targets card is now tappable to
-          navigate to /profile?section=nutrition for editing - the
-          discoverability affordance lives there instead. */}
+
 
       {/* Today's Meal Plan strip removed 2026-04-29 - the plan title
           + schedule + week/day now appear inline on the Targets card

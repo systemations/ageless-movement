@@ -1493,6 +1493,21 @@ const MIGRATIONS = [
       });
     },
   },
+  {
+    name: '2027-01-01-add-handstand-and-kettlebell-workout-photos',
+    up: () => {
+      pool.query(`
+        UPDATE workouts SET image_url = '/uploads/workout-covers/upper-a-freestanding-handstand.webp'
+        WHERE program_id = 50 AND title = 'Mon: Upper A, overhead and handstand'
+          AND day_number = 1 AND TRIM(COALESCE(image_url, '')) = ''
+      `);
+      pool.query(`
+        UPDATE workouts SET image_url = '/uploads/workout-covers/lower-hinge-kettlebell.webp'
+        WHERE title = 'Lower & Hinge | Kettlebell' AND TRIM(COALESCE(image_url, '')) = ''
+          AND EXISTS (SELECT 1 FROM workout_exercises we WHERE we.workout_id = workouts.id AND we.exercise_id = 301)
+      `);
+    },
+  },
 ];
 
 export function runMigrations() {

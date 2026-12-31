@@ -85,9 +85,64 @@ const timerBtnStyle = {
 };
 const phaseColor = (intensity) => INTENSITY_COLORS[intensity] || '#94a3b8';
 
+const GUIDED_SETTINGS = {
+  timerMode: 'auto',
+  autoForward: false,
+  logRepsWeight: true,
+  showVideo: true,
+  muteVideo: true,
+  audioCues: true,
+  completeWhistle: true,
+  prepTime: true,
+};
+const PLAYER_PRESETS = {
+  guided: GUIDED_SETTINGS,
+  advanced: {
+    ...GUIDED_SETTINGS,
+    timerMode: 'manual',
+    showVideo: false,
+    audioCues: false,
+    completeWhistle: false,
+    prepTime: false,
+  },
+};
+
+function loadPlayerPreferences() {
+  const defaults = { mode: 'guided', ...PLAYER_PRESETS };
+  try {
+    const saved = JSON.parse(localStorage.getItem('am_player_settings') || '{}');
+    const mode = saved.mode === 'advanced' ? 'advanced' : 'guided';
+    if (!saved.guided || !saved.advanced) {
+      const oldDefaults = { ...GUIDED_SETTINGS, muteVideo: false, audioCues: false };
+      const changes = Object.fromEntries(Object.entries(oldDefaults)
+        .filter(([key, value]) => typeof saved[key] === typeof value && saved[key] !== value)
+        .map(([key]) => [key, saved[key]]));
+      return { ...defaults, mode, [mode]: { ...PLAYER_PRESETS[mode], ...changes } };
+    }
+    return {
+      mode,
+      guided: { ...PLAYER_PRESETS.guided, ...saved.guided },
+      advanced: { ...PLAYER_PRESETS.advanced, ...saved.advanced },
+    };
+  } catch {
+    return defaults;
+  }
+}
+
 export default function WorkoutPlayer({ workout, exercises, onBack, completed = false }) {
   const { token } = useAuth();
-  const [phase, setPhase] = useState('countdown'); // countdown, active, paused, settings, log, prep, complete
+  const [preferences, setPreferences] = useState(loadPlayerPreferences);
+  const { mode } = preferences;
+  const settings = preferences[mode];
+  const updateSetting = (key, value) => setPreferences(previous => ({
+    ...previous,
+    [previous.mode]: { ...previous[previous.mode], [key]: value },
+  }));
+  useEffect(() => {
+    try { localStorage.setItem('am_player_settings', JSON.stringify(preferences)); } catch {}
+  }, [preferences]);
+
+  const [phase, setPhase] = useState(() => settings.prepTime ? 'countdown' : 'active');
   const [countdown, setCountdown] = useState(3);
   const [prepCountdown, setPrepCountdown] = useState(0);
   const [currentIdx, setCurrentIdx] = useState(0);
@@ -111,27 +166,6 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
   const [intervalPhaseSecsLeft, setIntervalPhaseSecsLeft] = useState(0);
   const timerRef = useRef(null);
   const intervalTimerRef = useRef(null);
-
-  const SETTINGS_DEFAULTS = {
-    mode: 'guided',
-    timerMode: 'auto', // 'auto' = timers start themselves; 'manual' = tap the Timer button
-    autoForward: false,
-    logRepsWeight: true,
-    showVideo: true,
-    muteVideo: false,
-    audioCues: false,
-    completeWhistle: true,
-    prepTime: true,
-  };
-  const [settings, setSettings] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('am_player_settings') || '{}');
-      return { ...SETTINGS_DEFAULTS, ...saved };
-    } catch { return SETTINGS_DEFAULTS; }
-  });
-  useEffect(() => {
-    try { localStorage.setItem('am_player_settings', JSON.stringify(settings)); } catch {}
-  }, [settings]);
 
   // ===== In-app countdown timer (rest periods + timed exercises) =====
   // A timer runs a list of segments: each {secs, label}. For a per-side
@@ -284,7 +318,7 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
       stopTimer(); // new exercise isn't auto-timed: clear the stale one
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentIdx, phase]);
+  }, [currentIdx, phase, settings.timerMode]);
 
   // Reset phase index + remaining secs when the active exercise changes.
   useEffect(() => {
@@ -526,7 +560,11 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
     }}>
       {/* Top bar */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', flexShrink: 0 }}>
-        <button onClick={() => { setIsPaused(!isPaused); if (!isPaused) setShowQuit(false); }} style={{
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <button aria-label="Back to workout" className="player-back" onClick={() => { setIsPaused(true); setShowQuit(true); }}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
+        <button aria-label={isPaused ? 'Resume workout' : 'Pause workout'} onClick={() => { setIsPaused(!isPaused); if (!isPaused) setShowQuit(false); }} style={{
           width: 40, height: 40, borderRadius: '50%', background: 'var(--accent)',
           display: 'flex', alignItems: 'center', justifyContent: 'center', border: 'none',
         }}>
@@ -536,12 +574,12 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
             <svg width="18" height="18" viewBox="0 0 24 24" fill="#fff"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
           )}
         </button>
+        </div>
         <span style={{ fontSize: 16, fontWeight: 600 }}>{formatTime(elapsed)}</span>
         <div style={{ display: 'flex', gap: 8 }}>
-          <button style={{ background: 'none', border: 'none', color: 'var(--accent)', padding: 4 }}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M2 16.1A5 5 0 0115.9 6L10 16.1"/><path d="M22 16.1A5 5 0 008.1 6L14 16.1"/></svg>
-          </button>
-          <button onClick={() => setShowSettings(true)} style={{ background: 'none', border: 'none', color: 'var(--accent)', padding: 4 }}>
+          <button aria-label="Session settings" onClick={() => setShowSettings(true)} style={{
+            background: 'none', border: 'none', color: 'var(--accent-ink, var(--accent))', minWidth: 44, minHeight: 44,
+          }}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
           </button>
         </div>
@@ -730,7 +768,8 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
                   <p style={{ fontSize: 13, fontWeight: 500 }}>{ex.name}</p>
                   <p style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{formatExValue(ex)}</p>
                 </div>
-                <button
+                {settings.logRepsWeight && <button
+                  aria-label={`Log sets for ${ex.name}`}
                   onClick={(e) => { e.stopPropagation(); setShowLog(step); }}
                   style={{
                     width: 28, height: 28, borderRadius: '50%', background: 'var(--accent)',
@@ -739,7 +778,7 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
                   }}
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                </button>
+                </button>}
               </div>
             );
           })}
@@ -790,13 +829,11 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent-mint)" strokeWidth="2.5"><polyline points="15 18 9 12 15 6"/></svg>
         </button>
 
-        <button aria-label="Log current exercise" onClick={() => setShowLog(currentStep)} style={{
-          width: 48, height: 48, borderRadius: '50%', background: 'none', border: 'none',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          color: 'var(--accent)',
-        }}>
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
-        </button>
+        {settings.logRepsWeight && (
+          <button type="button" className="player-log-sets" onClick={() => setShowLog(currentStep)}>
+            Log sets
+          </button>
+        )}
 
         {/* In-app timer button - times the current exercise (or a rest) so the
             client never has to leave the app for their phone's clock. */}
@@ -837,7 +874,7 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
               <h3 style={{ fontSize: 16, fontWeight: 700, marginBottom: 8 }}>Quit Session</h3>
               <p style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 16 }}>You can take a break and resume when you are ready. Do you still want to quit?</p>
               <div style={{ display: 'flex', gap: 12 }}>
-                <button onClick={() => setShowQuit(false)} className="btn-secondary" style={{ flex: 1, padding: 12, fontSize: 14 }}>No</button>
+                <button onClick={() => { setShowQuit(false); setIsPaused(false); }} className="btn-secondary" style={{ flex: 1, padding: 12, fontSize: 14 }}>No</button>
                 <button onClick={onBack} className="btn-primary" style={{ flex: 1, padding: 12, fontSize: 14 }}>Yes</button>
               </div>
             </div>
@@ -861,15 +898,18 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
             padding: '12px 16px 32px', maxHeight: '70vh', overflow: 'auto',
           }} onClick={e => e.stopPropagation()}>
             <div style={{ width: 40, height: 4, borderRadius: 2, background: 'var(--divider)', margin: '0 auto 16px' }} />
-            <h3 style={{ fontSize: 18, fontWeight: 700, textAlign: 'center', marginBottom: 16 }}>Session Settings</h3>
+            <div className="nutrition-targets-heading">
+              <h3>Session Settings</h3>
+              <button type="button" className="edit-targets" onClick={() => setShowSettings(false)}>Done</button>
+            </div>
 
             {/* Mode toggle */}
             <div style={{ display: 'flex', background: 'var(--bg-primary)', borderRadius: 50, padding: 3, marginBottom: 16 }}>
               {['guided', 'advanced'].map(m => (
-                <button key={m} onClick={() => setSettings({ ...settings, mode: m })} style={{
+                <button key={m} aria-pressed={mode === m} onClick={() => setPreferences(previous => ({ ...previous, mode: m }))} style={{
                   flex: 1, padding: '10px 0', borderRadius: 50, fontSize: 13, fontWeight: 600, border: 'none',
-                  background: settings.mode === m ? 'rgba(61,255,210,0.15)' : 'transparent',
-                  color: settings.mode === m ? 'var(--accent-mint)' : 'var(--text-secondary)',
+                  background: mode === m ? 'rgba(61,255,210,0.15)' : 'transparent',
+                  color: mode === m ? 'var(--accent-mint-ink)' : 'var(--text-secondary)',
                   textTransform: 'capitalize',
                 }}>
                   {m}
@@ -877,7 +917,10 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
               ))}
             </div>
             <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 16, lineHeight: 1.4 }}>
-              Follow the workout exercise by exercise. Personalise your experience using the options below.
+              {mode === 'guided'
+                ? 'Starts with exercise demos, automatic timers and audio cues.'
+                : 'Starts with manual timers, exercise demos hidden and audio cues off.'}
+              {' '}Changes are saved for this mode.
             </p>
 
             {/* Timer mode: Auto starts rest + timed-exercise countdowns on its
@@ -885,10 +928,10 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
             <p style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 8 }}>Timer</p>
             <div style={{ display: 'flex', background: 'var(--bg-primary)', borderRadius: 50, padding: 3, marginBottom: 8 }}>
               {[['auto', 'Auto'], ['manual', 'Manual']].map(([m, label]) => (
-                <button key={m} onClick={() => setSettings({ ...settings, timerMode: m })} style={{
+                <button key={m} aria-pressed={settings.timerMode === m} onClick={() => updateSetting('timerMode', m)} style={{
                   flex: 1, padding: '10px 0', borderRadius: 50, fontSize: 13, fontWeight: 600, border: 'none',
                   background: settings.timerMode === m ? 'rgba(61,255,210,0.15)' : 'transparent',
-                  color: settings.timerMode === m ? 'var(--accent-mint)' : 'var(--text-secondary)',
+                  color: settings.timerMode === m ? 'var(--accent-mint-ink)' : 'var(--text-secondary)',
                 }}>
                   {label}
                 </button>
@@ -896,13 +939,13 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
             </div>
             <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 16, lineHeight: 1.4 }}>
               {settings.timerMode === 'auto'
-                ? 'Rest and timed-exercise countdowns start automatically. Beeps when each finishes.'
+                ? 'Rest and timed-exercise countdowns start automatically.'
                 : 'Timers stay off until you tap the Timer button - no need to leave the app for your phone clock.'}
             </p>
 
             {[
               ['autoForward', 'Auto Forward'],
-              ['logRepsWeight', 'Log Reps & Weight'],
+              ['logRepsWeight', 'Show set logging'],
               ['showVideo', 'Show Video'],
               ['muteVideo', 'Mute Video'],
               ['audioCues', 'Audio Cues'],
@@ -911,7 +954,7 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
             ].map(([key, label]) => (
               <div key={key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 0', borderBottom: '1px solid var(--divider)' }}>
                 <span style={{ fontSize: 14 }}>{label}</span>
-                <button onClick={() => setSettings({ ...settings, [key]: !settings[key] })} style={{
+                <button role="switch" aria-label={label} aria-checked={settings[key]} onClick={() => updateSetting(key, !settings[key])} style={{
                   width: 44, height: 24, borderRadius: 12, border: 'none', cursor: 'pointer', position: 'relative',
                   background: settings[key] ? 'var(--accent-mint)' : 'var(--divider)', transition: 'background 0.2s',
                 }}>

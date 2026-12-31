@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import WorkoutThumb from '../../components/WorkoutThumb';
 import ExerciseDetailModal from '../../components/ExerciseDetailModal';
@@ -30,9 +31,27 @@ function categorize(bodyPart) {
 export default function ExerciseBrowser({ initialFilter, onBack }) {
   const { token } = useAuth();
   const [exercises, setExercises] = useState([]);
-  const [search, setSearch] = useState('');
+  const [params, setParams] = useSearchParams();
+  const linkedLibrary = params.has('exercises');
+  const [search, setSearch] = useState(() => params.get('find') || '');
   const [activeCategory, setActiveCategory] = useState('All');
-  const [selectedExercise, setSelectedExercise] = useState(null);
+  const [localExercise, setLocalExercise] = useState(null);
+  const selectedExercise = linkedLibrary
+    ? exercises.find(ex => String(ex.id) === params.get('exercise'))
+    : localExercise;
+  const selectExercise = (exercise) => {
+    if (!linkedLibrary) {
+      setLocalExercise(exercise);
+      return;
+    }
+    const next = new URLSearchParams(params);
+    if (exercise) {
+      next.set('exercise', exercise.id);
+      if (search) next.set('find', search);
+      else next.delete('find');
+    } else next.delete('exercise');
+    setParams(next, { replace: true });
+  };
   const [loading, setLoading] = useState(true);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
@@ -141,7 +160,7 @@ export default function ExerciseBrowser({ initialFilter, onBack }) {
           }}>
             {visible.map(ex => (
               <button
-                type="button" key={ex.id} onClick={() => setSelectedExercise(ex)}
+                type="button" key={ex.id} onClick={() => selectExercise(ex)}
                 style={{ cursor: 'pointer', alignSelf: 'start', textAlign: 'left', color: 'inherit', minWidth: 0 }}
               >
                 <WorkoutThumb
@@ -176,7 +195,7 @@ export default function ExerciseBrowser({ initialFilter, onBack }) {
 
       {/* Exercise detail modal */}
       {selectedExercise && (
-        <ExerciseDetailModal exercise={selectedExercise} onClose={() => setSelectedExercise(null)} showDemoStill />
+        <ExerciseDetailModal exercise={selectedExercise} onClose={() => selectExercise(null)} showDemoStill keepTabsVisible={linkedLibrary} />
       )}
     </div>
   );

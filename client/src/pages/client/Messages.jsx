@@ -24,7 +24,10 @@ export default function Messages() {
   const location = useLocation();
   const navigate = useNavigate();
   const [conversations, setConversations] = useState([]);
-  const [selectedConvo, setSelectedConvo] = useState(null);
+  const params = new URLSearchParams(location.search);
+  const conversationId = Number(params.get('thread'));
+  const selectedConvo = conversations.find(convo => convo.id === conversationId);
+  const openThread = convo => navigate(`/messages?thread=${convo.id}`);
 
   useEffect(() => { fetchConversations(); }, []);
 
@@ -41,9 +44,7 @@ export default function Messages() {
     const teamInbox = conversations.find(c => isTeamInboxForClient(c, user.id))
       || conversations.find(c => c.type === 'direct');
     if (teamInbox) {
-      setSelectedConvo(teamInbox);
-      // Drop the query param so a refresh doesn't reopen the thread
-      navigate('/messages', { replace: true });
+      navigate(`/messages?thread=${teamInbox.id}`, { replace: true });
     }
   }, [conversations, user, location.search, navigate]);
 
@@ -65,7 +66,7 @@ export default function Messages() {
       : selectedConvo.type === 'direct'
         ? selectedConvo.other_user?.name || 'Chat'
         : selectedConvo.title;
-    return <MessageThread conversationId={selectedConvo.id} title={title} onBack={() => { setSelectedConvo(null); fetchConversations(); }} />;
+    return <MessageThread conversationId={selectedConvo.id} title={title} onBack={() => { if (window.history.state?.idx > 0) navigate(-1); else navigate('/messages', { replace: true }); fetchConversations(); }} />;
   }
 
   // The "Ageless Movement Team" inbox is stored as a group (client_id set) but
@@ -116,7 +117,7 @@ export default function Messages() {
           {direct.map((conv) => {
             const isTeam = isTeamInboxForClient(conv, user?.id);
             return (
-              <div key={conv.id} onClick={() => setSelectedConvo(conv)} className="card-sm" style={{
+              <div key={conv.id} onClick={() => openThread(conv)} className="card-sm" style={{
                 display: 'flex', alignItems: 'center', gap: 12, cursor: 'pointer',
                 ...(isTeam ? TINT_DIRECT : {}),
               }}>
@@ -167,7 +168,7 @@ export default function Messages() {
             const iconBg       = conv.icon_bg || 'var(--bg-card)';
             const brandedImage = conv.image_url;
             return (
-              <div key={conv.id} onClick={() => setSelectedConvo(conv)} className="card-sm" style={{
+              <div key={conv.id} onClick={() => openThread(conv)} className="card-sm" style={{
                 display: 'flex', alignItems: 'center', gap: 12, cursor: 'pointer',
               }}>
                 {brandedImage ? (

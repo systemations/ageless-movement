@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { modal } from '../../components/Modal';
 import CheckinForm from './CheckinForm';
@@ -211,14 +211,17 @@ function BeforeAfterCard({ oldest, newest, onOpen }) {
 export default function Progress() {
   const { token } = useAuth();
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const view = params.get('view');
+  const openView = (viewName, details = {}) => navigate(`/progress?${new URLSearchParams({ view: viewName, ...details })}`);
+  const closeView = () => {
+    if (window.history.state?.idx > 0) navigate(-1);
+    else navigate('/progress', { replace: true });
+  };
   const [assessmentSummary, setAssessmentSummary] = useState(null);
   const [statsSummary, setStatsSummary] = useState(null);
   const [showAchieved, setShowAchieved] = useState(false);
-  const [showCheckin, setShowCheckin] = useState(false);
-  const [showROM, setShowROM] = useState(false);
-  const [showPain, setShowPain] = useState(false);
   const [showAddGoal, setShowAddGoal] = useState(false);
-  const [showExerciseProgress, setShowExerciseProgress] = useState(null); // exercise_id
   const [exerciseList, setExerciseList] = useState([]);
   const [newGoal, setNewGoal] = useState({
     title: '', target: '', category: 'General',
@@ -250,7 +253,6 @@ export default function Progress() {
   const [reloadKey, setReloadKey] = useState(0);
   const [compareMode, setCompareMode] = useState(false);
   const [compareSelection, setCompareSelection] = useState([]); // [checkinId, checkinId]
-  const [compareView, setCompareView] = useState(null); // { left, right }
 
   useEffect(() => { fetchGoals(); fetchCourses(); }, [token]);
 
@@ -300,7 +302,6 @@ export default function Progress() {
   const oldestPhoto = sortedPhotos[0];
   const newestPhoto = sortedPhotos[sortedPhotos.length - 1];
   const checkinDueLabel = nextCheckinLabel(myCheckins);
-  const [viewCheckin, setViewCheckin] = useState(null); // single check-in photo viewer
 
   const toggleCompareSelection = (checkinId) => {
     setCompareSelection(prev => {
@@ -316,7 +317,7 @@ export default function Progress() {
     if (!a || !b) return;
     // Older on the left, newer on the right for a natural progression read.
     const [left, right] = a.date <= b.date ? [a, b] : [b, a];
-    setCompareView({ left, right });
+    openView('compare', { left: left.id, right: right.id });
   };
 
   // Auto-compare the very first check-in photo (baseline) against the latest.
@@ -324,7 +325,7 @@ export default function Progress() {
   const openBeforeAfter = () => {
     if (photoCheckins.length < 2) return;
     const sorted = [...photoCheckins].sort((a, b) => new Date(a.date) - new Date(b.date));
-    setCompareView({ left: sorted[0], right: sorted[sorted.length - 1] });
+    openView('compare', { left: sorted[0].id, right: sorted[sorted.length - 1].id });
   };
 
   // Tap-to-add starter goal. Posts the preset to the same /api/goals
@@ -398,12 +399,19 @@ export default function Progress() {
     fetchGoals();
   };
 
-  if (showCheckin) return <CheckinForm onClose={() => setShowCheckin(false)} onSuccess={() => { setShowCheckin(false); setReloadKey(k => k + 1); }} />;
-  if (showROM) return <ROMTracking onBack={() => setShowROM(false)} />;
-  if (showPain) return <PainLogging onBack={() => setShowPain(false)} />;
-  if (showExerciseProgress) return <ExerciseProgress exerciseId={showExerciseProgress} onBack={() => setShowExerciseProgress(null)} />;
-  if (compareView) return <PhotoCompareView view={compareView} checkins={photoCheckins} onBack={() => { setCompareView(null); setCompareMode(false); setCompareSelection([]); }} />;
-  if (viewCheckin) return <PhotoSingleView checkin={viewCheckin} onBack={() => setViewCheckin(null)} />;
+  if (view === 'checkin') return <CheckinForm onClose={closeView} onSuccess={() => { closeView(); setReloadKey(k => k + 1); }} />;
+  if (view === 'rom') return <ROMTracking onBack={closeView} />;
+  if (view === 'pain') return <PainLogging onBack={closeView} />;
+  if (view === 'exercise') return <ExerciseProgress exerciseId={Number(params.get('id'))} onBack={closeView} />;
+  if (view === 'compare') {
+    const left = photoCheckins.find(c => c.id === Number(params.get('left')));
+    const right = photoCheckins.find(c => c.id === Number(params.get('right')));
+    if (left && right) return <PhotoCompareView view={{ left, right }} checkins={photoCheckins} onBack={() => { closeView(); setCompareMode(false); setCompareSelection([]); }} />;
+  }
+  if (view === 'photo') {
+    const checkin = photoCheckins.find(c => c.id === Number(params.get('id')));
+    if (checkin) return <PhotoSingleView checkin={checkin} onBack={closeView} />;
+  }
 
   return (
     <div className="page-content">
@@ -437,7 +445,7 @@ export default function Progress() {
             ) : photoCheckins.length === 1 ? (
               // One check-in: show its angles side by side, with a prompt to
               // add another so the before/after comparison can unlock.
-              <div onClick={() => setViewCheckin(sortedPhotos[0])} style={{ cursor: 'pointer' }}>
+              <div onClick={() => openView('photo', { id: sortedPhotos[0].id })} style={{ cursor: 'pointer' }}>
                 <div style={{ display: 'flex', gap: 6 }}>
                   {PHOTO_ANGLES.filter(a => sortedPhotos[0][a.key]).map(a => (
                     <div key={a.key} style={{ flex: 1, minWidth: 0 }}>
@@ -466,7 +474,7 @@ export default function Progress() {
             subtitle={checkinDueLabel}
             accent="#4A8AB8"
           >
-            <div className="card" onClick={() => setShowCheckin(true)} style={{ textAlign: 'center', cursor: 'pointer' }}>
+            <div className="card" onClick={() => openView('checkin')} style={{ textAlign: 'center', cursor: 'pointer' }}>
               <p style={{ color: 'var(--accent)', fontWeight: 700, fontSize: 16, marginBottom: 4 }}>Check in Now</p>
               <p style={{ color: 'var(--text-secondary)', fontSize: 13 }}>{checkinDueLabel}</p>
             </div>
@@ -715,7 +723,7 @@ export default function Progress() {
               <div
                 key={ex.exercise_id}
                 className="card"
-                onClick={() => setShowExerciseProgress(ex.exercise_id)}
+                onClick={() => openView('exercise', { id: ex.exercise_id })}
                 style={{ marginBottom: 8, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 12 }}
               >
                 {ex.thumbnail_url ? (
@@ -750,7 +758,7 @@ export default function Progress() {
             accent="#DC4444"
             defaultOpen={false}
           >
-            <div onClick={() => setShowPain(true)} className="card" style={{ textAlign: 'center', cursor: 'pointer', padding: '20px 12px' }}>
+            <div onClick={() => openView('pain')} className="card" style={{ textAlign: 'center', cursor: 'pointer', padding: '20px 12px' }}>
               <span style={{ fontSize: 28, display: 'block', marginBottom: 8 }}>🩹</span>
               <p style={{ fontSize: 14, fontWeight: 700, marginBottom: 2 }}>Open the pain log</p>
               <p style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Note where + how much it's bothering you</p>

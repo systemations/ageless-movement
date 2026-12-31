@@ -2,6 +2,8 @@ import { Router } from 'express';
 import pool from '../db/pool.js';
 import { authenticateToken, coachOwnsClient } from '../middleware/auth.js';
 import { excludeHiddenDrafts } from '../lib/member-catalog.js';
+import { getScheduledForDate } from '../lib/workoutSchedule.js';
+import { localDay } from '../lib/localDay.js';
 
 const router = Router();
 
@@ -92,26 +94,8 @@ router.get('/features', authenticateToken, (req, res) => {
 router.get('/today', authenticateToken, (req, res) => {
   try {
     const userId = req.user.id;
-    // Timezone precedence: ?tz query param (sent by the browser - always
-    // accurate for the currently-logged-in user, works for coaches who
-    // don't have a client_profiles row) > stored client_profiles.timezone
-    // > UTC. Whichever is used drives the "today" the consumed counter
-    // resets against.
-    const queryTz = typeof req.query.tz === 'string' && /^[A-Za-z_+\-/0-9]+$/.test(req.query.tz) && req.query.tz.length < 64
-      ? req.query.tz
-      : null;
     const storedTz = pool.query('SELECT timezone FROM client_profiles WHERE user_id = ?', [userId]).rows[0]?.timezone;
-    const tz = queryTz || storedTz;
-    const localToday = (() => {
-      try {
-        const fmt = new Intl.DateTimeFormat('en-CA', {
-          timeZone: tz || 'UTC',
-          year: 'numeric', month: '2-digit', day: '2-digit',
-        });
-        return fmt.format(new Date());
-      } catch { return new Date().toISOString().split('T')[0]; }
-    })();
-    const date = req.query.date || localToday;
+    const date = req.query.date || localDay(req.query.tz, storedTz);
     const dayOfWeek = ['sunday','monday','tuesday','wednesday','thursday','friday','saturday'][new Date(date + 'T12:00:00').getDay()];
 
     // Get user tier
@@ -168,112 +152,7 @@ router.get('/today', authenticateToken, (req, res) => {
       }
     }
 
-    // Get today's scheduled workouts from weekly_schedule
-    let todayWorkouts = [];
-    if (block) {
-      const scheduleEntries = pool.query(
-        `SELECT ws.* FROM weekly_schedule ws LEFT JOIN workouts w ON w.id = ws.workout_id
-         WHERE ws.block_id = ? AND ws.day_of_week = ? AND ${excludeHiddenDrafts('w')}`,
-        [block.id, dayOfWeek]
-      ).rows;
-
-      todayWorkouts = scheduleEntries.map(entry => {
-        let workout = null;
-        if (entry.workout_id) {
-          workout = pool.query(
-            `SELECT w.*, GROUP_CONCAT(DISTINCT e.name) as exercise_names
-             FROM workouts w
-             LEFT JOIN workout_exercises we ON we.workout_id = w.id
-             LEFT JOIN exercises e ON e.id = we.exercise_id
-             WHERE w.id = ?
-             GROUP BY w.id`, [entry.workout_id]
-          ).rows[0];
-        }
-        return {
-          ...entry,
-          workout,
-        };
-      });
-    }
-
-    // Respect suppressions (user removed a prescribed workout for today).
-    const suppressedIds = new Set(
-      pool.query(
-        'SELECT workout_id FROM workout_suppressions WHERE user_id = ? AND date = ?',
-        [userId, date]
-      ).rows.map(r => r.workout_id)
-    );
-    todayWorkouts = todayWorkouts.filter(w => !w.workout_id || !suppressedIds.has(w.workout_id));
-
-    // Merge in program-driven workouts for today (client self-enrolled via
-    // Explore → Enroll). `/api/athlete/today` previously only saw training-block
-    // workouts, so program enrollment never surfaced on Home.
-    const presentIds = new Set(todayWorkouts.map(e => e.workout_id).filter(Boolean));
-    const programRows = pool.query(
-      `SELECT w.id AS workout_id, w.title, w.duration_mins, w.workout_type,
-              w.image_url, w.body_parts
-       FROM client_programs cp
-       JOIN workouts w ON w.program_id = cp.program_id
-       WHERE cp.user_id = ?
-         AND ${excludeHiddenDrafts('w')}
-         AND DATE(cp.started_at, '+' || ((w.week_number - 1) * 7 + (w.day_number - 1)) || ' days') = ?`,
-      [userId, date]
-    ).rows;
-    for (const row of programRows) {
-      if (presentIds.has(row.workout_id) || suppressedIds.has(row.workout_id)) continue;
-      presentIds.add(row.workout_id);
-      todayWorkouts.push({
-        id: `prog-${row.workout_id}`,
-        workout_id: row.workout_id,
-        session_type: row.workout_type || 'workout',
-        duration_min: row.duration_mins || 0,
-        time_slot: null,
-        session_ref: null,
-        source: 'program',
-        workout: {
-          id: row.workout_id,
-          title: row.title,
-          image_url: row.image_url,
-          duration_mins: row.duration_mins,
-          body_parts: row.body_parts,
-          workout_type: row.workout_type,
-        },
-      });
-    }
-
-    // Merge in user-added workouts for today so ad-hoc adds show up in
-    // "Today's Sessions". Dedupe by workout_id (block already populated presentIds).
-    const blockWorkoutIds = presentIds;
-    const userAddedRows = pool.query(
-      `SELECT usw.id AS usw_id, usw.workout_id, usw.sort_order,
-              w.title, w.duration_mins, w.workout_type, w.image_url, w.body_parts
-       FROM user_scheduled_workouts usw
-       JOIN workouts w ON w.id = usw.workout_id
-       WHERE usw.user_id = ? AND usw.scheduled_date = ? AND ${excludeHiddenDrafts('w')}`,
-      [userId, date]
-    ).rows;
-    for (const row of userAddedRows) {
-      if (blockWorkoutIds.has(row.workout_id)) continue;
-      todayWorkouts.push({
-        id: `usw-${row.usw_id}`,
-        schedule_id: row.usw_id,
-        workout_id: row.workout_id,
-        session_type: row.workout_type || 'workout',
-        duration_min: row.duration_mins || 0,
-        time_slot: null,
-        session_ref: null,
-        source: 'user_added',
-        workout: {
-          id: row.workout_id,
-          title: row.title,
-          image_url: row.image_url,
-          duration_mins: row.duration_mins,
-          body_parts: row.body_parts,
-          workout_type: row.workout_type,
-        },
-      });
-    }
-
+    const scheduledWorkouts = getScheduledForDate(userId, date);
     // Mark sessions the athlete has already logged today so the card can show a
     // completed state instead of silently re-prompting.
     // NOTE: the session list's "today" (`date`) is timezone-local, but
@@ -288,9 +167,17 @@ router.get('/today', authenticateToken, (req, res) => {
         [userId, date]
       ).rows.map(r => r.workout_id)
     );
-    todayWorkouts = todayWorkouts.map(w => ({
-      ...w,
-      completed: !!w.workout_id && completedToday.has(w.workout_id),
+    const todayWorkouts = scheduledWorkouts.map(entry => ({
+      id: entry.source === 'block' ? entry.sort_order : `${entry.source}-${entry.schedule_id ?? entry.workout_id}`,
+      schedule_id: entry.schedule_id,
+      workout_id: entry.workout_id,
+      session_type: entry.session_type || entry.workout_type || 'workout',
+      duration_min: entry.duration_mins || 0,
+      time_slot: entry.time_slot,
+      session_ref: entry.session_ref,
+      source: entry.source === 'user' ? 'user_added' : entry.source,
+      workout: entry.workout_id ? { ...entry, id: entry.workout_id } : null,
+      completed: Boolean(entry.completed) || completedToday.has(entry.workout_id),
     }));
 
     // Get meal template for today's day type

@@ -3,7 +3,7 @@ import { getVimeoEmbedUrl } from './VimeoEmbed';
 import WorkoutThumb from './WorkoutThumb';
 
 export default function ExerciseDetailModal({
-  exercise: entry, onClose, onSwap, showDemoStill = false, showExerciseRest = true,
+  exercise: entry, onClose, onSwap, showDemoStill = false, showExerciseRest = true, keepTabsVisible = false,
   clientDurationOverride,    // number (secs) | null - session override
   onSetDurationOverride,     // (secs | null) => void - sent to parent
 }) {
@@ -64,7 +64,8 @@ export default function ExerciseDetailModal({
 
   return (
     <div style={{
-      position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', zIndex: 400,
+      position: 'fixed', inset: isFullscreen || !keepTabsVisible ? 0 : '0 0 calc(86px + env(safe-area-inset-bottom, 0px))',
+      background: 'rgba(0,0,0,0.7)', zIndex: 400,
       display: 'flex', flexDirection: 'column',
     }} onClick={onClose}>
       <div style={{

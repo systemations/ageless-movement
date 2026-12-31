@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useSearchParams, useNavigate } from 'react-router-dom';
+import { useSearchParams, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { safeUrl } from '../../lib/safeUrl';
 import { modal } from '../../components/Modal';
@@ -48,10 +48,23 @@ export default function Events() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const bookMode = searchParams.get('book') === '1';
-  const [view, setView] = useState('home'); // 'home' | 'coach' | 'book' | 'confirmed'
-  const [selectedCoachId, setSelectedCoachId] = useState(null);
-  const [selectedSessionType, setSelectedSessionType] = useState(null);
-  const [confirmedBooking, setConfirmedBooking] = useState(null);
+  const location = useLocation();
+  const view = searchParams.get('view');
+  const selectedCoachId = Number(searchParams.get('coach'));
+  const selectedSessionType = location.state?.sessionType;
+  const confirmedBooking = location.state?.booking;
+  const eventsRoot = bookMode ? '/events?book=1' : '/events';
+
+  const openEventView = (nextView, coachId, state = {}, replace = false) => {
+    const params = new URLSearchParams(bookMode ? { book: '1' } : {});
+    params.set('view', nextView);
+    if (coachId) params.set('coach', String(coachId));
+    navigate(`/events?${params}`, { state, replace });
+  };
+  const closeEventView = () => {
+    if (window.history.state?.idx > 0) navigate(-1);
+    else navigate(eventsRoot, { replace: true });
+  };
   const [coaches, setCoaches] = useState([]);
   const [myBookings, setMyBookings] = useState([]);
   const [scheduledEvents, setScheduledEvents] = useState([]);
@@ -147,9 +160,7 @@ export default function Events() {
       if (!res.ok) return;
       const data = await res.json();
       const st = (data.session_types || []).find(s => s.event_format === 'testimonial');
-      setSelectedCoachId(TESTIMONIAL_COACH_ID);
-      if (st) { setSelectedSessionType(st); setView('book'); }
-      else { setView('coach'); }
+      openEventView(st ? 'book' : 'coach', TESTIMONIAL_COACH_ID, { sessionType: st }, true);
     })();
   }, [token, searchParams]);
 
@@ -159,11 +170,8 @@ export default function Events() {
       <CoachProfileView
         coachId={selectedCoachId}
         token={token}
-        onBack={() => setView('home')}
-        onBook={(sessionType) => {
-          setSelectedSessionType(sessionType);
-          setView('book');
-        }}
+        onBack={closeEventView}
+        onBook={sessionType => openEventView('book', selectedCoachId, { sessionType })}
       />
     );
   }
@@ -175,10 +183,9 @@ export default function Events() {
         coachId={selectedCoachId}
         sessionType={selectedSessionType}
         token={token}
-        onBack={() => setView('coach')}
+        onBack={closeEventView}
         onConfirmed={(booking) => {
-          setConfirmedBooking(booking);
-          setView('confirmed');
+          openEventView('confirmed', selectedCoachId, { booking }, true);
           fetchBookings();
         }}
       />
@@ -190,10 +197,7 @@ export default function Events() {
     return (
       <ConfirmedView
         booking={confirmedBooking}
-        onBack={() => {
-          setView('home');
-          setSelectedSessionType(null);
-        }}
+        onBack={() => navigate(eventsRoot, { replace: true })}
       />
     );
   }
@@ -258,10 +262,7 @@ export default function Events() {
         {coaches.map((coach) => (
           <button
             key={coach.id}
-            onClick={() => {
-              setSelectedCoachId(coach.id);
-              setView('coach');
-            }}
+            onClick={() => openEventView('coach', coach.id)}
             style={{
               background: 'none',
               border: 'none',

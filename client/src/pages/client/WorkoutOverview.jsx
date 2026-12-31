@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import WorkoutPlayer from './WorkoutPlayer';
 import FollowAlongPlayer from './FollowAlongPlayer';
@@ -34,6 +35,12 @@ const BLOCK_LABELS = {
   notes: 'Notes',
 };
 
+const BLOCK_HELP = {
+  standard: 'Do one set of this exercise, take the prescribed rest, then repeat. Finish all its sets before moving on.',
+  superset: 'A superset groups exercises back to back. Complete all exercises in this block, take the prescribed rest, then repeat.',
+  triset: 'Do three exercises back to back to complete one round. Take the prescribed rest after the round, then repeat.',
+};
+
 // Bright yellow is unreadable on the light-mode page, so the warm-up accent
 // drops to a darker goldenrod in light mode. Other block colours read fine.
 const getBlockColor = (type) => {
@@ -57,12 +64,26 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
   const [data, setData] = useState(null);
   const [showAlternatives, setShowAlternatives] = useState(null);
   const [playing, setPlaying] = useState(false);
+  const [openBlockHelp, setOpenBlockHelp] = useState(null);
   const [showSchedule, setShowSchedule] = useState(false);
   const [scheduleDate, setScheduleDate] = useState(() => prefillScheduleDate || new Date().toISOString().split('T')[0]);
   const [scheduling, setScheduling] = useState(false);
   const [scheduleMsg, setScheduleMsg] = useState('');
   const [swappedExercises, setSwappedExercises] = useState({});
-  const [showExDetail, setShowExDetail] = useState(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [localSlot, setLocalSlot] = useState(null);
+  const linkedOverview = searchParams.get('workout') === String(workoutId);
+  const selectedSlot = linkedOverview ? Number(searchParams.get('slot')) : localSlot;
+  const selectSlot = (id) => {
+    if (!linkedOverview) {
+      setLocalSlot(id);
+      return;
+    }
+    const params = new URLSearchParams(searchParams);
+    if (id) params.set('slot', String(id));
+    else params.delete('slot');
+    setSearchParams(params, { replace: true });
+  };
   // Client dose overrides keyed by workout_exercise_id. Non-null values are
   // this-session-only duration targets the client picked for themselves -
   // they replace the coach's prescribed duration without touching modality.
@@ -158,6 +179,10 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
   const isFollowAlong = workout?.workout_type === 'follow_along';
 
   const groups = getWorkoutBlocks(exercises, workout.block_settings);
+  const mainExerciseStill = !isFollowAlong && groups
+    .filter(group => !['warmup', 'notes'].includes(group.type))
+    .flatMap(group => group.exercises)
+    .find(ex => ex.demo_still_url && !ex.demo_setup_only)?.demo_still_url;
 
   const formatDurationSecs = (secs) => {
     if (!secs || secs <= 0) return '';
@@ -265,11 +290,14 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
     return out;
   };
 
+  const detailGroup = groups.find(group => group.exercises.some(ex => ex.id === selectedSlot));
+  const detailExercise = detailGroup && getDisplayExercise(detailGroup.exercises.find(ex => ex.id === selectedSlot));
+
   return (
     <div className="page-content" style={{ paddingBottom: 100 }}>
       {/* Back + Actions row */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
-        <button onClick={onBack} style={{
+        <button aria-label="Back" onClick={onBack} style={{
           width: 36, height: 36, borderRadius: '50%', background: 'var(--accent)',
           display: 'flex', alignItems: 'center', justifyContent: 'center', border: 'none', flexShrink: 0,
         }}>
@@ -299,7 +327,7 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
             a light coloured gradient card with the workout title if no image. */}
         <WorkoutThumb
           title={workout.title}
-          thumbnailUrl={workout.image_url}
+          thumbnailUrl={workout.image_url || mainExerciseStill}
           aspectRatio="16/9"
           borderRadius={0}
           titleFontSize={28}
@@ -392,6 +420,7 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
       {!isFollowAlong && groups.map((group, gi) => {
         const blockColor = getBlockColor(group.type);
         const blockLabel = getBlockLabel(group.type, group.label, group.sets);
+        const blockHelp = BLOCK_HELP[group.type === 'regular' ? 'standard' : group.type];
         const roundRest = group.runsRounds && group.sets > 1 ? group.restBetweenRounds : 0;
         const hasNextBlock = gi < groups.length - 1;
         const rest = roundRest || (hasNextBlock ? group.restAfter : 0);
@@ -423,11 +452,25 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
                   }}>
                     {blockLabel}
                   </span>
+                  {blockHelp && (
+                    <button
+                      type="button"
+                      className="block-info"
+                      aria-label={`About ${blockLabel}`}
+                      aria-expanded={openBlockHelp === gi}
+                      aria-controls={`block-help-${gi}`}
+                      onClick={() => setOpenBlockHelp(openBlockHelp === gi ? null : gi)}
+                    ><span aria-hidden="true">i</span></button>
+                  )}
                 </div>
                 <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-tertiary)' }}>
                   {group.sets} {group.runsRounds ? (group.sets === 1 ? 'round' : 'rounds') : (group.sets === 1 ? 'set' : 'sets')}
                 </span>
               </div>
+            )}
+
+            {blockHelp && openBlockHelp === gi && (
+              <p id={`block-help-${gi}`} className="block-help">{blockHelp}</p>
             )}
 
             {group.exercises.map((originalEx, exIdx) => {
@@ -438,7 +481,7 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
               return (
                 <div
                   key={originalEx.id}
-                  onClick={() => setShowExDetail({ exercise: ex, showExerciseRest: !group.runsRounds })}
+                  onClick={() => selectSlot(ex.id)}
                   style={{
                     display: 'flex', alignItems: 'center', gap: 12, padding: '12px 0',
                     borderBottom: '1px solid rgba(255,255,255,0.04)',
@@ -615,24 +658,25 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
       )}
 
       {/* Exercise Detail Modal */}
-      {showExDetail && (
+      {detailExercise && (
         <ExerciseDetailModal
-          exercise={showExDetail.exercise}
-          showExerciseRest={showExDetail.showExerciseRest}
-          onClose={() => setShowExDetail(null)}
+          exercise={detailExercise}
+          keepTabsVisible={linkedOverview}
+          showExerciseRest={!detailGroup.runsRounds}
+          onClose={() => selectSlot(null)}
           onSwap={(alt) => {
             if (alt === null) {
-              handleResetSwap(showExDetail.exercise.id);
+              handleResetSwap(detailExercise.id);
             } else {
-              handleSwap(showExDetail.exercise.id, alt);
+              handleSwap(detailExercise.id, alt);
             }
           }}
-          clientDurationOverride={durationOverrides[showExDetail.exercise.id] ?? null}
+          clientDurationOverride={durationOverrides[detailExercise.id] ?? null}
           onSetDurationOverride={(secs) => {
             setDurationOverrides(prev => {
               const next = { ...prev };
-              if (secs == null) delete next[showExDetail.exercise.id];
-              else next[showExDetail.exercise.id] = secs;
+              if (secs == null) delete next[detailExercise.id];
+              else next[detailExercise.id] = secs;
               return next;
             });
           }}

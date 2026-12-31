@@ -3,15 +3,20 @@ import pool from '../db/pool.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { loadPlan, scalePlanForClient } from '../lib/mealScaling.js';
 import { excludeHiddenDrafts } from '../lib/member-catalog.js';
+import { getScheduledForDate } from '../lib/workoutSchedule.js';
+import { localDay } from '../lib/localDay.js';
 
 const router = Router();
+
+function requestDay(req) {
+  const profileZone = pool.query('SELECT timezone FROM client_profiles WHERE user_id = ?', [req.user.id]).rows[0]?.timezone;
+  return localDay(req.query.tz, profileZone);
+}
 
 // Get full dashboard data for client home screen
 router.get('/', authenticateToken, async (req, res) => {
   try {
     const userId = req.user.id;
-    const today = new Date().toISOString().split('T')[0];
-
     // Profile - JOIN tiers so the client side can show the membership name
     // even on the free tier (otherwise the Profile membership card looked
     // empty for every new signup).
@@ -23,6 +28,7 @@ router.get('/', authenticateToken, async (req, res) => {
       [userId],
     );
     const profile = profileResult.rows[0] || {};
+    const today = localDay(req.query.tz, profile.timezone);
 
     // Active program
     const cpResult = pool.query(`
@@ -35,19 +41,8 @@ router.get('/', authenticateToken, async (req, res) => {
     `, [userId]);
     const activeProgram = cpResult.rows[0] || null;
 
-    // Today's workout - fall back to the program's thumbnail if the workout has none
-    let todayWorkout = null;
-    if (activeProgram) {
-      const wResult = pool.query(`
-        SELECT w.* FROM workouts w
-        WHERE w.program_id = ? AND w.week_number = ? AND w.day_number = ?
-        LIMIT 1
-      `, [activeProgram.program_id, activeProgram.current_week, activeProgram.current_day]);
-      todayWorkout = wResult.rows[0] || null;
-      if (todayWorkout && !todayWorkout.image_url) {
-        todayWorkout.image_url = activeProgram.image_url || null;
-      }
-    }
+    const scheduledWorkout = getScheduledForDate(userId, today).find(entry => entry.workout_id);
+    const todayWorkout = scheduledWorkout ? { ...scheduledWorkout, id: scheduledWorkout.workout_id } : null;
 
     // Streak
     const streakResult = pool.query('SELECT * FROM streaks WHERE user_id = ?', [userId]);
@@ -93,8 +88,8 @@ router.get('/', authenticateToken, async (req, res) => {
       // Count consecutive days this task was completed going back from yesterday
       let streak = 0;
       for (let i = 1; i <= 30; i++) {
-        const d = new Date();
-        d.setDate(d.getDate() - i);
+        const d = new Date(today);
+        d.setUTCDate(d.getUTCDate() - i);
         const dateStr = d.toISOString().split('T')[0];
         const check = pool.query('SELECT id FROM task_completions WHERE task_id = ? AND user_id = ? AND date = ?', [task.id, userId, dateStr]);
         if (check.rows.length > 0) streak++;
@@ -108,11 +103,11 @@ router.get('/', authenticateToken, async (req, res) => {
     });
 
     // Week activity (which days this week had workout logs)
-    const monday = new Date();
-    monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+    const monday = new Date(today);
+    monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
     const weekDates = Array.from({ length: 7 }, (_, i) => {
       const d = new Date(monday);
-      d.setDate(monday.getDate() + i);
+      d.setUTCDate(monday.getUTCDate() + i);
       return d.toISOString().split('T')[0];
     });
 
@@ -172,6 +167,7 @@ router.get('/', authenticateToken, async (req, res) => {
     }
 
     res.json({
+      date: today,
       profile,
       activeProgram,
       todayWorkout,
@@ -200,7 +196,7 @@ router.post('/tasks/:taskId/toggle', authenticateToken, async (req, res) => {
   try {
     const { taskId } = req.params;
     const userId = req.user.id;
-    const today = new Date().toISOString().split('T')[0];
+    const today = requestDay(req);
 
     const existing = pool.query('SELECT id FROM task_completions WHERE task_id = ? AND user_id = ? AND date = ?', [taskId, userId, today]);
 
@@ -237,10 +233,10 @@ router.post('/tasks', authenticateToken, async (req, res) => {
 router.post('/water', authenticateToken, async (req, res) => {
   try {
     const { amount_ml } = req.body;
-    const today = new Date().toISOString().split('T')[0];
+    const today = requestDay(req);
     pool.query('INSERT INTO water_logs (user_id, date, amount_ml) VALUES (?, ?, ?)', [req.user.id, today, amount_ml]);
     const total = pool.query('SELECT COALESCE(SUM(amount_ml), 0) as total FROM water_logs WHERE user_id = ? AND date = ?', [req.user.id, today]);
-    res.json({ total: total.rows[0].total });
+    res.json({ date: today, total: total.rows[0].total });
   } catch (err) {
     res.status(500).json({ error: 'Server error' });
   }
@@ -255,10 +251,10 @@ router.post('/steps', authenticateToken, async (req, res) => {
     if (!Number.isFinite(n) || n < 0 || n > 200000) {
       return res.status(400).json({ error: 'Enter a valid step count.' });
     }
-    const today = new Date().toISOString().split('T')[0];
+    const today = requestDay(req);
     pool.query('DELETE FROM step_logs WHERE user_id = ? AND date = ?', [req.user.id, today]);
     if (n > 0) pool.query('INSERT INTO step_logs (user_id, date, steps) VALUES (?, ?, ?)', [req.user.id, today, n]);
-    res.json({ total: n });
+    res.json({ date: today, total: n });
   } catch (err) {
     res.status(500).json({ error: 'Server error' });
   }

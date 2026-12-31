@@ -77,6 +77,14 @@ export default function BottomNav() {
     document.title = unread > 0 ? `(${unread}) ${base}` : base;
   }, [unread]);
 
+  const openTab = (path) => {
+    if (path === location.pathname && !location.search) {
+      window.scrollTo(0, 0);
+      return;
+    }
+    navigate(path, { state: { fromBottomNav: user?.role !== 'coach' } });
+  };
+
   return (
     <nav className="bottom-nav">
       {tabs.map(({ path, label, icon: Icon, hasBadge }) => {
@@ -85,7 +93,7 @@ export default function BottomNav() {
           <button
             key={path}
             className={`nav-item ${location.pathname.startsWith(path) ? 'active' : ''}`}
-            onClick={() => navigate(path)}
+            onClick={() => openTab(path)}
           >
             <span style={{ position: 'relative', display: 'inline-flex' }}>
               <Icon />

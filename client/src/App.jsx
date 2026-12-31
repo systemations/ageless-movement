@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Component, useEffect, lazy, Suspense } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ModalProvider } from './components/Modal';
@@ -205,6 +205,7 @@ function CoachRoute({ children }) {
 function AppRoutes() {
   const { user, loading } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
 
   // Reset scroll on every navigation so a new page always opens at the top.
   // Watches search too (opening a workout/program is a ?query change on the
@@ -252,6 +253,13 @@ function AppRoutes() {
 
   return (
     <div className="app-shell">
+      {user && location.state?.fromBottomNav && !location.search && (
+        <div className="tab-back-bar">
+          <button type="button" onClick={() => navigate(-1)} className="player-back" aria-label="Back to previous page">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+        </div>
+      )}
       <RouteErrorBoundary key={location.pathname}>
       {/* Suspense fallback covers the brief gap while a lazy-loaded route
           chunk downloads. Minimal centered spinner - matches the loading

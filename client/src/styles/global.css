@@ -549,3 +549,79 @@ img[src="/logo.png"] {
   justify-content: center;
   gap: 16px;
 }
+
+.nutrition-targets-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 8px;
+}
+
+.nutrition-targets-heading h3 {
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.edit-targets {
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.block-info {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.block-info span {
+  display: grid;
+  place-items: center;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  width: 17px;
+  height: 17px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.block-help {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.player-back, .player-log-sets {
+  display: inline-grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  color: var(--text-primary);
+  background: var(--bg-card);
+  border: 1px solid var(--divider);
+  border-radius: 24px;
+}
+
+.player-log-sets {
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.tab-back-bar {
+  padding: 8px 16px 0;
+}

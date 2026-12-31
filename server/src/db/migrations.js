@@ -20,6 +20,28 @@ import { DAN_PHASE_2, SESSIONS as DAN_PHASE_2_SESSIONS } from './seed-dan-phase-
 //   { name: '2026-06-10-add-mobility-program', up: () => { pool.query('INSERT ...'); } },
 const MIGRATIONS = [
   {
+    name: '2026-12-31-retire-tumbling-fundamentals',
+    up: () => {
+      const program = pool.query(
+        "SELECT id FROM programs WHERE id = 16 AND title = 'AMS | Tumbling Fundamentals'"
+      ).rows[0];
+      if (!program) return;
+
+      pool.query("UPDATE programs SET status = 'draft', visible = 0, featured = 0 WHERE id = ?", [program.id]);
+      pool.query(`
+        UPDATE workouts SET status = 'draft', visible = 0
+        WHERE program_id = ? AND owner_user_id IS NULL
+      `, [program.id]);
+      pool.query(`
+        DELETE FROM explore_section_items
+        WHERE (item_type = 'program' AND item_id = ?)
+           OR (item_type = 'workout' AND item_id IN (
+             SELECT id FROM workouts WHERE program_id = ? AND owner_user_id IS NULL
+           ))
+      `, [program.id, program.id]);
+    },
+  },
+  {
     name: '2026-12-31-feature-beginner-bodyweight-main-workouts',
     up: () => {
       // Retarget the curated cards while preserving the original workouts and logs.

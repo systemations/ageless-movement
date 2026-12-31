@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import pool from '../db/pool.js';
 import { authenticateToken } from '../middleware/auth.js';
+import { excludeHiddenDrafts } from '../lib/member-catalog.js';
 
 const router = Router();
 
@@ -123,6 +124,7 @@ function getScheduledForDate(userId, date) {
     JOIN programs p ON cp.program_id = p.id
     JOIN workouts w ON w.program_id = cp.program_id
     WHERE cp.user_id = ?
+      AND ${excludeHiddenDrafts('w')}
     ORDER BY cp.id, w.week_number, w.day_number
   `, [date, userId]).rows;
 
@@ -164,6 +166,7 @@ function getScheduledForDate(userId, date) {
     JOIN programs p ON cp.program_id = p.id
     WHERE wr.user_id = ?
       AND wr.permanent = 1
+      AND ${excludeHiddenDrafts('w')}
   `, [userId]).rows;
 
   const permanentMovedIn = [];
@@ -217,6 +220,7 @@ function getScheduledForDate(userId, date) {
     WHERE wr.user_id = ?
       AND wr.permanent = 0
       AND wr.new_date = ?
+      AND ${excludeHiddenDrafts('w')}
   `, [date, userId, date]).rows;
 
   // 4. Filter out workouts that have been moved AWAY from this date
@@ -273,7 +277,7 @@ function getScheduledForDate(userId, date) {
       (SELECT title FROM programs WHERE id = w.program_id) AS program_title
     FROM user_scheduled_workouts usw
     JOIN workouts w ON usw.workout_id = w.id
-    WHERE usw.user_id = ? AND usw.scheduled_date = ?
+    WHERE usw.user_id = ? AND usw.scheduled_date = ? AND ${excludeHiddenDrafts('w')}
     ORDER BY usw.sort_order, usw.id
   `, [userId, date]).rows;
 
@@ -316,7 +320,7 @@ function getScheduledForDate(userId, date) {
       (SELECT title FROM programs WHERE id = w.program_id) AS program_title
     FROM weekly_schedule ws
     LEFT JOIN workouts w ON ws.workout_id = w.id
-    WHERE ws.block_id = ? AND ws.day_of_week = ?
+    WHERE ws.block_id = ? AND ws.day_of_week = ? AND ${excludeHiddenDrafts('w')}
   `, [date, block.id, dayOfWeekStr]).rows : [];
 
   // Apply one-off suppressions: user has explicitly deleted a prescribed
@@ -412,10 +416,11 @@ router.get('/week', authenticateToken, (req, res) => {
     // User-added entries
     const placeholders = dates.map(() => '?').join(',');
     const userRows = pool.query(
-      `SELECT scheduled_date, COUNT(*) as count, SUM(completed) as completed_count
-       FROM user_scheduled_workouts
-       WHERE user_id = ? AND scheduled_date IN (${placeholders})
-       GROUP BY scheduled_date`,
+      `SELECT usw.scheduled_date, COUNT(*) as count, SUM(usw.completed) as completed_count
+       FROM user_scheduled_workouts usw
+       JOIN workouts w ON w.id = usw.workout_id
+       WHERE usw.user_id = ? AND usw.scheduled_date IN (${placeholders}) AND ${excludeHiddenDrafts('w')}
+       GROUP BY usw.scheduled_date`,
       [req.user.id, ...dates]
     ).rows;
     userRows.forEach(r => {
@@ -466,6 +471,10 @@ router.post('/', authenticateToken, (req, res) => {
     if (!workout_id || !scheduled_date) {
       return res.status(400).json({ error: 'workout_id and scheduled_date required' });
     }
+    const workout = pool.query(
+      `SELECT id FROM workouts w WHERE w.id = ? AND ${excludeHiddenDrafts('w')}`, [workout_id]
+    ).rows[0];
+    if (!workout) return res.status(404).json({ error: 'Workout not found' });
     // Reject duplicates: a workout can only appear once per day, whether it's
     // program-suggested, block-prescribed, or already user-added.
     const alreadyScheduled = getScheduledForDate(req.user.id, scheduled_date)

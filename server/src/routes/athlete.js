@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import pool from '../db/pool.js';
 import { authenticateToken, coachOwnsClient } from '../middleware/auth.js';
+import { excludeHiddenDrafts } from '../lib/member-catalog.js';
 
 const router = Router();
 
@@ -127,7 +128,7 @@ router.get('/today', authenticateToken, (req, res) => {
     const block = pool.query(
       `SELECT tb.*, p.title as program_title
        FROM training_blocks tb
-       LEFT JOIN programs p ON p.id = tb.program_id
+       LEFT JOIN programs p ON p.id = tb.program_id AND ${excludeHiddenDrafts('p')}
        WHERE tb.user_id = ? AND tb.start_date <= ? AND tb.end_date >= ?
        ORDER BY tb.start_date DESC LIMIT 1`, [userId, date, date]
     ).rows[0];
@@ -171,7 +172,8 @@ router.get('/today', authenticateToken, (req, res) => {
     let todayWorkouts = [];
     if (block) {
       const scheduleEntries = pool.query(
-        'SELECT * FROM weekly_schedule WHERE block_id = ? AND day_of_week = ?',
+        `SELECT ws.* FROM weekly_schedule ws LEFT JOIN workouts w ON w.id = ws.workout_id
+         WHERE ws.block_id = ? AND ws.day_of_week = ? AND ${excludeHiddenDrafts('w')}`,
         [block.id, dayOfWeek]
       ).rows;
 
@@ -213,6 +215,7 @@ router.get('/today', authenticateToken, (req, res) => {
        FROM client_programs cp
        JOIN workouts w ON w.program_id = cp.program_id
        WHERE cp.user_id = ?
+         AND ${excludeHiddenDrafts('w')}
          AND DATE(cp.started_at, '+' || ((w.week_number - 1) * 7 + (w.day_number - 1)) || ' days') = ?`,
       [userId, date]
     ).rows;
@@ -246,7 +249,7 @@ router.get('/today', authenticateToken, (req, res) => {
               w.title, w.duration_mins, w.workout_type, w.image_url, w.body_parts
        FROM user_scheduled_workouts usw
        JOIN workouts w ON w.id = usw.workout_id
-       WHERE usw.user_id = ? AND usw.scheduled_date = ?`,
+       WHERE usw.user_id = ? AND usw.scheduled_date = ? AND ${excludeHiddenDrafts('w')}`,
       [userId, date]
     ).rows;
     for (const row of userAddedRows) {
@@ -666,7 +669,7 @@ router.get('/block', authenticateToken, (req, res) => {
     const block = pool.query(
       `SELECT tb.*, p.title as program_title
        FROM training_blocks tb
-       LEFT JOIN programs p ON p.id = tb.program_id
+       LEFT JOIN programs p ON p.id = tb.program_id AND ${excludeHiddenDrafts('p')}
        WHERE tb.user_id = ? ORDER BY tb.start_date DESC LIMIT 1`,
       [targetUserId]
     ).rows[0];

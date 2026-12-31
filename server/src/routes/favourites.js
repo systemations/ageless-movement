@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import pool from '../db/pool.js';
 import { authenticateToken } from '../middleware/auth.js';
+import { excludeHiddenDrafts } from '../lib/member-catalog.js';
 
 const router = Router();
 
@@ -24,6 +25,14 @@ router.get('/', authenticateToken, async (req, res) => {
         END AS owner_user_id
       FROM favourites f
       WHERE f.user_id = ?
+        AND NOT EXISTS (
+          SELECT 1 FROM programs p WHERE f.item_type = 'program' AND p.id = f.item_id
+            AND NOT ${excludeHiddenDrafts('p')}
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM workouts w WHERE f.item_type = 'workout' AND w.id = f.item_id
+            AND NOT ${excludeHiddenDrafts('w')}
+        )
       ORDER BY f.created_at DESC
     `, [req.user.id]);
     res.json({ favourites: favs.rows });

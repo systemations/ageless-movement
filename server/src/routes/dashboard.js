@@ -2,6 +2,7 @@ import { Router } from 'express';
 import pool from '../db/pool.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { loadPlan, scalePlanForClient } from '../lib/mealScaling.js';
+import { excludeHiddenDrafts } from '../lib/member-catalog.js';
 
 const router = Router();
 
@@ -29,6 +30,7 @@ router.get('/', authenticateToken, async (req, res) => {
       FROM client_programs cp
       JOIN programs p ON cp.program_id = p.id
       WHERE cp.user_id = ?
+        AND ${excludeHiddenDrafts('p')}
       ORDER BY cp.started_at DESC LIMIT 1
     `, [userId]);
     const activeProgram = cpResult.rows[0] || null;

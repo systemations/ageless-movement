@@ -3,6 +3,7 @@ import pool from '../db/pool.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { enforceTier, clientTierLevel } from '../middleware/tier.js';
 import { exploreWorkoutPreview } from '../lib/explore-previews.js';
+import { excludeHiddenDrafts } from '../lib/member-catalog.js';
 
 const router = Router();
 
@@ -288,8 +289,9 @@ router.get('/programs/:id', authenticateToken, async (req, res) => {
     if (program.rows.length === 0) return res.status(404).json({ error: 'Program not found' });
 
     // Draft programs aren't reachable by clients (deep-link). Coaches can
-    // preview; already-enrolled clients keep access (enrolment bypass).
+    // preview. Enrolled members retain access unless the program is also hidden.
     if (program.rows[0].status === 'draft' && req.user.role !== 'coach') {
+      if (program.rows[0].visible === 0) return res.status(404).json({ error: 'Program not found' });
       const enr = pool.query('SELECT 1 FROM client_programs WHERE user_id = ? AND program_id = ?', [req.user.id, req.params.id]).rows.length > 0;
       if (!enr) return res.status(404).json({ error: 'Program not found' });
     }
@@ -340,11 +342,18 @@ router.post('/programs/:id/enroll', authenticateToken, async (req, res) => {
   try {
     const newProgramId = parseInt(req.params.id);
     const force = !!req.body?.force;
+    const program = pool.query('SELECT status, visible FROM programs WHERE id = ?', [newProgramId]).rows[0];
+    if (!program || (program.status === 'draft' && program.visible === 0)) {
+      return res.status(404).json({ error: 'Program not found' });
+    }
 
     // Check if already enrolled in THIS program
     const existing = pool.query('SELECT * FROM client_programs WHERE user_id = ? AND program_id = ?', [req.user.id, newProgramId]);
     if (existing.rows.length > 0) {
       return res.json({ enrollment: existing.rows[0], message: 'Already enrolled' });
+    }
+    if (program.status === 'draft' && req.user.role !== 'coach') {
+      return res.status(404).json({ error: 'Program not found' });
     }
 
     // Check for any OTHER active program
@@ -353,6 +362,7 @@ router.post('/programs/:id/enroll', authenticateToken, async (req, res) => {
       FROM client_programs cp
       JOIN programs p ON cp.program_id = p.id
       WHERE cp.user_id = ?
+        AND ${excludeHiddenDrafts('p')}
       ORDER BY cp.started_at DESC LIMIT 1
     `, [req.user.id]);
 

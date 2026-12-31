@@ -2,6 +2,7 @@ import { Router } from 'express';
 import pool from '../db/pool.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { enforceTier, clientTierLevel } from '../middleware/tier.js';
+import { exploreWorkoutPreview } from '../lib/explore-previews.js';
 
 const router = Router();
 
@@ -124,18 +125,49 @@ router.get('/content', authenticateToken, async (req, res) => {
             WHEN esi.item_type = 'workout' THEN (SELECT workout_type FROM workouts WHERE id = esi.item_id)
             ELSE NULL
           END as workout_type,
+          workout.video_url,
+          workout.program_id AS workout_program_id,
+          workout.owner_user_id AS workout_owner_id,
+          workout.is_free_preview,
+          workout.week_number,
+          workout.day_number,
+          workout_tier.name AS workout_tier_name,
+          workout_tier.level AS workout_tier_level,
+          EXISTS (
+            SELECT 1 FROM client_programs
+            WHERE user_id = ? AND program_id = workout.program_id
+          ) AS workout_enrolled,
           CASE
             WHEN esi.item_type = 'course' THEN (SELECT description FROM courses WHERE id = esi.item_id)
             WHEN esi.item_type = 'program' THEN (SELECT description FROM programs WHERE id = esi.item_id)
             ELSE NULL
           END as description
         FROM explore_section_items esi
+        LEFT JOIN workouts workout ON esi.item_type = 'workout' AND workout.id = esi.item_id
+        LEFT JOIN programs workout_program ON workout_program.id = workout.program_id
+        LEFT JOIN tiers workout_tier ON workout_tier.id = CASE
+          WHEN workout.program_id IS NULL THEN workout.tier_id
+          ELSE workout_program.tier_id
+        END
         WHERE esi.section_id = ?
         ORDER BY esi.sort_order
-      `, [section.id]);
+      `, [req.user.id, section.id]);
 
       // Post-enrich recipe + meal_plan items (not handled by the giant CASE above)
-      const enrichedItems = items.rows.map(item => {
+      const enrichedItems = items.rows.map(({
+        video_url, workout_program_id, workout_owner_id, is_free_preview, week_number, day_number,
+        workout_tier_name, workout_tier_level, workout_enrolled, ...item
+      }) => {
+        if (item.item_type === 'workout') {
+          const workoutLocked = !(is_free_preview || workout_enrolled || workout_owner_id === req.user.id)
+            && (workout_program_id
+              ? isWorkoutLocked({ clientLevel, programTierLevel: workout_tier_level, weekNumber: week_number, dayNumber: day_number })
+              : clientLevel < (workout_tier_level || 0));
+
+          if (workoutLocked) return { ...item, tier_level: workout_tier_level, tier_name: workout_tier_name };
+          const preview = locked ? null : exploreWorkoutPreview({ ...item, video_url });
+          return preview ? { ...item, preview } : item;
+        }
         if (item.item_type === 'recipe') {
           const r = pool.query('SELECT title, description, thumbnail_url, calories, protein, fat, carbs, category FROM recipes WHERE id = ?', [item.item_id]).rows[0];
           if (r) {

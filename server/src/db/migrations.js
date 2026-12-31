@@ -86,6 +86,97 @@ const MIGRATIONS = [
       }
     },
   },
+  {
+    name: '2026-12-31-use-movement-covers-in-explore',
+    up: () => {
+      const coverUrl = name => `/uploads/workout-covers/${name}.webp`;
+      const programs = [
+        [1, 'ground-zero.jpg', 'program-ground-zero-mobility'],
+        [4, 'eagle-hang.jpg', 'program-fundamentals-cossack'],
+        [5, 'flag.jpg', 'program-lower-split-squat'],
+        [6, 'back-lever.jpg', 'program-upper-parallette-push-up'],
+        [7, 'deadlift.jpg', 'program-conditioning-box-jump'],
+        [8, 'mobility-neck.jpg', 'program-prehab-shoulder-swimmers'],
+        [9, 'mobility-hip.jpg', 'program-prehab-hip-90-90'],
+        [15, 'eagle-hang.jpg', 'program-rings-support'],
+        [17, 'back-lever.jpg', 'program-rings-dip'],
+        [18, 'mobility-seated.jpg', 'program-stretch-lower-pancake'],
+        [19, 'mobility-arms-up.jpg', 'program-stretch-upper-thoracic'],
+        [38, 'rebuild.jpg', 'program-rebuild-step-up'],
+        [39, 'prime.jpg', 'program-prime-goblet-squat'],
+        [41, 'pickleball-home-3x.svg', 'pickleball-home-3x-bear-rotation'],
+        [42, 'pickleball-home-2x.svg', 'pickleball-home-2x-reverse-lunge'],
+        [45, 'pickleball-gym-3x.svg', 'pickleball-gym-3x-deadlift'],
+        [46, 'pickleball-gym-2x.svg', 'pickleball-gym-2x-copenhagen'],
+        [48, 'pickleball-level-1.svg', 'pickleball-mobility-fire-hydrant'],
+      ];
+
+      for (const [id, previousCover, cover] of programs) {
+        pool.query(`
+          UPDATE programs SET image_url = ?
+          WHERE id = ? AND status = 'published' AND image_url = ?
+        `, [coverUrl(cover), id, `/programs/${previousCover}`]);
+      }
+
+      const workouts = [
+        [520, '/uploads/1776240769193-xa2tq.png', 268, 'sweat-01-single-arm-snatch'],
+        [1169, '/prehab/shoulder.jpg', 250, 'prehab-shoulder-home'],
+        [1170, '/prehab/shoulder.jpg', 48, 'prehab-shoulder-gym'],
+        [1171, '/prehab/back.jpg', 279, 'prehab-spine-home'],
+        [1172, '/prehab/back.jpg', 38, 'prehab-spine-gym'],
+        [1173, '/prehab/hip.jpg', 174, 'prehab-hip-home'],
+        [1174, '/prehab/hip.jpg', 145, 'prehab-hip-gym'],
+        [1175, '/prehab/ankle.jpg', 269, 'prehab-calf-raise'],
+        [1176, '/prehab/shoulder.jpg', 225, 'prehab-frozen-shoulder'],
+        [1201, '', 19, 'trx-beginner-chest-press'],
+        [1209, '', 218, 'hamstrings-glutes-deadlift'],
+        [1212, '', 176, 'sweat-02-ball-slam'],
+        [1213, '', 93, 'full-body-frog-stretch'],
+      ];
+
+      for (const [id, previousCover, exerciseId, cover] of workouts) {
+        pool.query(`
+          UPDATE workouts SET image_url = ?
+          WHERE id = ? AND status = 'published' AND COALESCE(TRIM(image_url), '') = ?
+            AND EXISTS (
+              SELECT 1 FROM workout_exercises
+              WHERE workout_id = workouts.id AND exercise_id = ?
+            )
+        `, [coverUrl(cover), id, previousCover, exerciseId]);
+      }
+
+      // Pin each poster to the class and the previous Vimeo snapshot.
+      const followAlongs = [
+        [422, '1019919243', '1938400369', 'follow-spine-mobility'],
+        [423, '1019919195', '1938402067', 'follow-knee-mobility'],
+        [424, '1019919224', '1943634270', 'follow-level-2'],
+        [425, '1019919263', '1938397279', 'follow-standing-hip'],
+        [1148, '1050901485', '1975602238', 'follow-full-body-mobility-floor'],
+        [1192, '941419661', '1844405307', 'follow-trx'],
+        [1193, '425084783/183494c968', '1570158408', 'follow-handstand'],
+        [1194, '921432761', '1814128833', 'follow-l-sit'],
+        [1195, '964915583/81962fd988', '1877544089', 'follow-ankle-mobility'],
+        [1196, '963818482/d3c830d8a8', '1876532250', 'follow-shoulder-mobility'],
+        [1197, '958682750', '1875674029', 'follow-cars'],
+        [1198, '953754850', '1875674178', 'follow-hips-shoulders-spine'],
+        [1199, '1010436611', '1927800894', 'follow-spine-mobility-long'],
+        [1200, '957984260', '1875673896', 'follow-full-body-mobility'],
+      ];
+
+      for (const [id, video, previousCover, cover] of followAlongs) {
+        pool.query(`
+          UPDATE workouts SET image_url = ?
+          WHERE id = ? AND status = 'published' AND workout_type = 'follow_along'
+            AND video_url = ? AND image_url LIKE ?
+        `, [coverUrl(cover), id, `https://vimeo.com/${video}`, `https://i.vimeocdn.com/video/${previousCover}-%`]);
+      }
+
+      pool.query(`
+        UPDATE challenges SET image_url = ?
+        WHERE id = 1 AND title = 'Ground Zero Get Up' AND COALESCE(TRIM(image_url), '') = ''
+      `, [coverUrl('challenge-ground-zero-get-up')]);
+    },
+  },
   // Bundled workout covers depend only on the base catalog, which is
   // installed before migrations run. Apply them ahead of client imports.
   {

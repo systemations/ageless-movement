@@ -8,6 +8,7 @@ import ProgramDetail from './ProgramDetail';
 import WorkoutOverview from './WorkoutOverview';
 import RecipeBrowser from './RecipeBrowser';
 import WorkoutThumb, { MiniThumb } from '../../components/WorkoutThumb';
+import WorkoutPreview, { WorkoutPreviewButton } from '../../components/WorkoutPreview';
 import ExerciseDetailModal from '../../components/ExerciseDetailModal';
 import ExerciseBrowser from './ExerciseBrowser';
 import ChallengeDetail from './ChallengeDetail';
@@ -56,6 +57,7 @@ export default function Explore() {
   const [selectedCourse, setSelectedCourse] = useState(null);
   const [selectedProgram, setSelectedProgram] = useState(null);
   const [selectedWorkout, setSelectedWorkout] = useState(null);
+  const [previewWorkout, setPreviewWorkout] = useState(null);
   const [selectedChallenge, setSelectedChallenge] = useState(null);
   const [selectedRecipeId, setSelectedRecipeId] = useState(null);
   const [selectedMealPlanId, setSelectedMealPlanId] = useState(null);
@@ -224,19 +226,40 @@ export default function Explore() {
   if (exerciseBrowserSection) {
     return <ExerciseBrowser initialFilter={exerciseBrowserSection} onBack={() => setExerciseBrowserSection(null)} />;
   }
+  const workoutPreview = previewWorkout && (
+    <WorkoutPreview
+      item={previewWorkout}
+      onClose={() => setPreviewWorkout(null)}
+      onOpenWorkout={id => {
+        setPreviewWorkout(null);
+        setSeeAllSection(null);
+        setSelectedWorkout(id);
+      }}
+    />
+  );
   if (seeAllSection) {
     return (
-      <SeeAllGrid
-        section={seeAllSection}
-        onBack={() => setSeeAllSection(null)}
-        onOpenProgram={(id) => { setSeeAllSection(null); setSelectedProgram(id); }}
-        onOpenWorkout={(id) => { setSeeAllSection(null); setSelectedWorkout(id); }}
-        onOpenMealPlan={(id) => { setSeeAllSection(null); setSelectedMealPlanId(id); }}
-        onEnrollMealPlan={enrollMealPlan}
-        mealEnrollingId={mealEnrolling}
-        mealToast={mealToast}
-        onLocked={(item) => openTiersModal(item)}
-      />
+      <>
+        <SeeAllGrid
+          section={seeAllSection}
+          onBack={() => setSeeAllSection(null)}
+          onOpenProgram={(id) => { setSeeAllSection(null); setSelectedProgram(id); }}
+          onOpenWorkout={(id) => { setSeeAllSection(null); setSelectedWorkout(id); }}
+          onOpenMealPlan={(id) => { setSeeAllSection(null); setSelectedMealPlanId(id); }}
+          onEnrollMealPlan={enrollMealPlan}
+          mealEnrollingId={mealEnrolling}
+          mealToast={mealToast}
+          onLocked={openTiersModal}
+          onPreview={setPreviewWorkout}
+        />
+        {workoutPreview}
+        <PlansModal
+          open={!!tiersModal}
+          onClose={() => setTiersModal(null)}
+          itemTitle={tiersModal?.itemTitle}
+          requiredTierLevel={tiersModal?.requiredTierLevel}
+        />
+      </>
     );
   }
 
@@ -635,6 +658,7 @@ export default function Explore() {
                             borderRadius={12}
                             titleFontSize={13}
                           />
+                          <WorkoutPreviewButton item={item} onPreview={setPreviewWorkout} />
                           {!item.item_locked && (
                             <div style={{ position: 'absolute', top: 4, right: 4 }}>
                               <FavButton itemType="workout" itemId={item.item_id} itemTitle={item.title} itemMeta={`${item.duration || ''} · ${item.body_parts || ''}`} />
@@ -923,6 +947,7 @@ export default function Explore() {
 
     {/* Pricing modal - mirrors the first-login plan screen, opens when
         tapping a locked Explore item. */}
+    {workoutPreview}
     <PlansModal
       open={!!tiersModal}
       onClose={() => setTiersModal(null)}
@@ -996,7 +1021,7 @@ function SearchResults({ results, onOpen }) {
 // title / "See all" link. Renders every item in the group as a wrapping
 // grid (vs the inline horizontal carousel). Reuses WorkoutThumb + the same
 // tap-through targets (program detail / workout overview).
-function SeeAllGrid({ section, onBack, onOpenProgram, onOpenWorkout, onOpenMealPlan, onEnrollMealPlan, mealEnrollingId, mealToast, onLocked }) {
+function SeeAllGrid({ section, onBack, onOpenProgram, onOpenWorkout, onOpenMealPlan, onEnrollMealPlan, mealEnrollingId, mealToast, onLocked, onPreview }) {
   // Section can be a workout-side carousel (programs/workouts) or a nutrition
   // carousel (meal schedules / recipe picks). Tap target + sub-text vary by
   // type; the grid layout itself stays consistent.
@@ -1051,6 +1076,7 @@ function SeeAllGrid({ section, onBack, onOpenProgram, onOpenWorkout, onOpenMealP
                 borderRadius={12}
                 titleFontSize={14}
               />
+              <WorkoutPreviewButton item={item} onPreview={onPreview} />
               {(item.item_locked || item.locked) && <LockOverlay tierName={item.tier_name} compact />}
               {isRecipe && (
                 <div onClick={e => e.stopPropagation()} style={{ position: 'absolute', top: 6, right: 6 }}>

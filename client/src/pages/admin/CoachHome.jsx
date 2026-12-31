@@ -81,7 +81,7 @@ export default function CoachHome({ onOpenClient }) {
       {/* 3-col body */}
       <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr 1fr', gap: 16 }}>
         {/* Priority inbox - recent check-ins */}
-        <Panel title="Priority inbox" subtitle="Most recent client check-ins">
+        <Panel title="Priority inbox" subtitle="Latest check-in per client">
           {data.recent_checkins.length === 0 ? (
             <EmptyState text="No check-ins yet" />
           ) : (

@@ -135,7 +135,7 @@ router.get('/workouts', authenticateToken, requireRole('coach'), (req, res) => {
   const whereSql = `WHERE ${where.join(' AND ')}`;
   const total = pool.query(`SELECT COUNT(*) AS c FROM workouts w ${whereSql}`, params).rows[0].c;
   const workouts = pool.query(
-    `SELECT w.*, p.title as program_title FROM workouts w LEFT JOIN programs p ON w.program_id = p.id ${whereSql} ORDER BY w.created_at DESC LIMIT ? OFFSET ?`,
+    `SELECT w.*, p.title as program_title FROM workouts w LEFT JOIN programs p ON w.program_id = p.id ${whereSql} ORDER BY w.created_at DESC, w.id DESC LIMIT ? OFFSET ?`,
     [...params, pageLimit(req), pageOffset(req)],
   ).rows;
   res.json({ workouts, total });

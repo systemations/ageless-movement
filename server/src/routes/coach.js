@@ -561,17 +561,23 @@ router.get('/home', authenticateToken, requireRole('coach'), (req, res) => {
       LIMIT 8
     `, [fourteenDaysAgo]).rows;
 
-    // Priority inbox: most recent check-ins across all clients. Includes
-    // answers blob so the UI can pull the "how do you feel" snippet and
-    // the front photo thumbnail.
+    // Priority inbox: one latest check-in per client, with the cap applied
+    // after picking those rows so a client's history cannot fill the inbox.
     const recentCheckins = pool.query(`
       SELECT c.id, c.user_id, c.date, c.weight, c.body_fat, c.recovery_score, c.sleep_hours,
              c.photo_front_url, c.answers,
              u.name, u.avatar_url,
              COALESCE(cp.profile_image_url, u.avatar_url) as photo_url
-      FROM checkins c
-      JOIN users u ON c.user_id = u.id
+      FROM users u
+      JOIN checkins c ON c.id = (
+        SELECT latest.id
+        FROM checkins latest
+        WHERE latest.user_id = u.id
+        ORDER BY latest.date DESC, latest.id DESC
+        LIMIT 1
+      )
       LEFT JOIN client_profiles cp ON cp.user_id = u.id
+      WHERE u.role = 'client'
       ORDER BY c.date DESC, c.id DESC
       LIMIT 6
     `).rows.map(r => {

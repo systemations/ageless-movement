@@ -43,6 +43,22 @@ const inferVariableType = (trackingType) => {
   return 'Sets & Reps';
 };
 
+async function fetchWorkoutCatalog(headers) {
+  const pageSize = 200;
+  const fetchPage = async (offset) => {
+    const response = await fetch(`/api/content/workouts?limit=${pageSize}&offset=${offset}`, { headers });
+    if (!response.ok) throw new Error('Could not load the workout library');
+    return response.json();
+  };
+  const first = await fetchPage(0);
+  const catalog = [...first.workouts];
+  for (let offset = pageSize; offset < first.total; offset += pageSize) {
+    const page = await fetchPage(offset);
+    catalog.push(...page.workouts);
+  }
+  return catalog;
+}
+
 export default function WorkoutBuilder({
   initialWorkoutId,
   onClearInitial,
@@ -87,12 +103,12 @@ export default function WorkoutBuilder({
   const fetchAll = async () => {
     const h = { Authorization: `Bearer ${token}` };
     const [w, p, e, oc] = await Promise.all([
-      fetch('/api/content/workouts', { headers: h }).then(r => r.json()),
+      fetchWorkoutCatalog(h),
       fetch('/api/content/programs', { headers: h }).then(r => r.json()),
       fetch('/api/content/exercises', { headers: h }).then(r => r.json()),
       fetch('/api/coach/workouts/overrides/counts', { headers: h }).then(r => r.ok ? r.json() : { counts: {} }).catch(() => ({ counts: {} })),
     ]);
-    setWorkouts(w.workouts || []);
+    setWorkouts(w);
     setPrograms(p.programs || []);
     setExercises(e.exercises || []);
     setOverrideCounts(oc.counts || {});

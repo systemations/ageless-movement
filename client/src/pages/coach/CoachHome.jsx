@@ -69,7 +69,7 @@ export default function CoachHome() {
       {/* Priority: recent check-ins */}
       <Section
         title="Priority inbox"
-        subtitle="Most recent check-ins"
+        subtitle="Latest check-in per client"
         onSeeAll={() => navigate('/coach/checkins')}
       >
         {data.recent_checkins.length === 0 ? (

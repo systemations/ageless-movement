@@ -72,6 +72,9 @@ export default function ExerciseBrowser({ initialFilter, onBack }) {
       <div style={{
         position: 'sticky', top: 0, zIndex: 20,
         background: 'var(--bg-primary)', borderBottom: '1px solid var(--divider)', paddingBottom: 8,
+        // Pinned at top 0 this loses .app-shell's notch padding, so carry the inset
+        // here. The negative margin stops it doubling up before you scroll.
+        paddingTop: 'var(--safe-area-top)', marginTop: 'calc(-1 * var(--safe-area-top))',
       }}>
       {/* Header */}
       <div style={{ padding: '16px 16px 0', display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>

@@ -199,6 +199,29 @@ const MIGRATIONS = [
       `, [coverUrl('challenge-ground-zero-get-up')]);
     },
   },
+  {
+    name: '2026-12-31-restore-original-ams-program-covers',
+    up: () => {
+      const covers = [
+        [1, 'ground-zero.jpg', 'program-ground-zero-mobility.webp'],
+        [38, 'rebuild.jpg', 'program-rebuild-step-up.webp'],
+        [39, 'prime.jpg', 'program-prime-goblet-squat.webp'],
+      ];
+
+      for (const [id, original, refreshed] of covers) {
+        pool.query(`
+          UPDATE programs SET image_url = ?
+          WHERE id = ? AND image_url = ?
+            AND EXISTS (
+              SELECT 1 FROM explore_section_items item
+              JOIN explore_sections section ON section.id = item.section_id
+              WHERE item.item_type = 'program' AND item.item_id = programs.id
+                AND section.parent_tab = 'fitness' AND section.title = 'AMS | Ageless Movement System'
+            )
+        `, [`/programs/${original}`, id, `/uploads/workout-covers/${refreshed}`]);
+      }
+    },
+  },
   // Bundled workout covers depend only on the base catalog, which is
   // installed before migrations run. Apply them ahead of client imports.
   {

@@ -19,6 +19,73 @@ import { DAN_PHASE_2, SESSIONS as DAN_PHASE_2_SESSIONS } from './seed-dan-phase-
 // Example:
 //   { name: '2026-06-10-add-mobility-program', up: () => { pool.query('INSERT ...'); } },
 const MIGRATIONS = [
+  {
+    name: '2026-12-31-feature-beginner-bodyweight-main-workouts',
+    up: () => {
+      // Retarget the curated cards while preserving the original workouts and logs.
+      pool.query(`
+        WITH main_sessions(warmup_id, workout_id, position) AS (
+          VALUES (56, 57, 0), (58, 59, 1), (60, 61, 2),
+                 (62, 63, 3), (64, 65, 4), (66, 67, 5)
+        )
+        UPDATE explore_section_items AS item
+        SET (item_id, sort_order) = (
+          SELECT workout_id, position FROM main_sessions WHERE warmup_id = item.item_id
+        )
+        WHERE item.item_type = 'workout'
+          AND item.section_id IN (
+            SELECT id FROM explore_sections
+            WHERE title = 'Bodyweight' AND parent_tab = 'fitness'
+          )
+          AND EXISTS (
+            SELECT 1 FROM main_sessions
+            JOIN workouts AS main ON main.id = main_sessions.workout_id
+            JOIN workouts AS warmup ON warmup.id = main_sessions.warmup_id
+            WHERE warmup.id = item.item_id
+              AND main.program_id = 31 AND warmup.program_id = main.program_id
+              AND main.week_number = warmup.week_number AND main.status = 'published'
+              AND NOT EXISTS (
+                SELECT 1 FROM explore_section_items AS other
+                WHERE other.section_id = item.section_id AND other.item_type = 'workout'
+                  AND other.item_id = main.id
+              )
+          )
+      `);
+    },
+  },
+  {
+    name: '2026-12-31-beginner-bodyweight-main-workout-covers',
+    up: () => {
+      // The old week-one card was a free preview. Preserve that entry point
+      // when Explore opens the week's main training block.
+      pool.query(`
+        UPDATE workouts SET is_free_preview = 1
+        WHERE id = 57 AND program_id = 31 AND status = 'published'
+          AND week_number = 1 AND day_number = 2
+      `);
+
+      const covers = [
+        [57, 1103, 'bodyweight-main-02'],
+        [59, 410, 'bodyweight-main-04'],
+        [61, 364, 'bodyweight-main-06'],
+        [63, 405, 'bodyweight-main-08'],
+        [65, 51, 'bodyweight-main-10'],
+        [67, 411, 'bodyweight-main-12'],
+      ];
+
+      for (const [workoutId, exerciseId, cover] of covers) {
+        pool.query(`
+          UPDATE workouts SET image_url = ?
+          WHERE id = ? AND program_id = 31 AND status = 'published'
+            AND COALESCE(TRIM(image_url), '') = ''
+            AND EXISTS (
+              SELECT 1 FROM workout_exercises
+              WHERE workout_id = workouts.id AND exercise_id = ?
+            )
+        `, [`/uploads/workout-covers/${cover}.webp`, workoutId, exerciseId]);
+      }
+    },
+  },
   // Bundled workout covers depend only on the base catalog, which is
   // installed before migrations run. Apply them ahead of client imports.
   {

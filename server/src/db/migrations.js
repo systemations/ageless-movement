@@ -1367,6 +1367,132 @@ const MIGRATIONS = [
       `);
     }),
   },
+  {
+    name: '2027-01-01-restore-gst-rounds-from-buddy-sheet',
+    up: () => {
+      // Buddy Programs.xlsx, “Bodyweight - GST  Calisthenics”, columns C:G.
+      // The sets cells span each full round. C21:C22 makes dips and push-ups
+      // one D1 pairing inside the larger D round. Only Week 1 B specifies rest.
+      const workouts = [
+        {
+          id: 52,
+          title: 'Bodyweight - GST  Calisthenics - Session 2',
+          placeholders: [[285, 70, 0], [286, 364, 1], [287, 281, 2], [288, 146, 3]],
+          blocks: [
+            { label: 'A', sets: 3, rest: 30, rows: [
+              { slot: 2123, original: 77, exercise: 2246, reps: '10' }, // Row 10
+              { slot: 2124, original: 251, reps: '60s', seconds: 60, note: 'Elevate your feet to make it harder.' },
+              { slot: 2125, original: 409, reps: '60s', seconds: 60 },
+            ] },
+            { label: 'B', sets: 4, rest: 60, rows: [
+              { slot: 2126, original: 540, reps: '10', note: 'Handstand push-ups from the knees or with your feet on a box.' },
+            ] },
+            { label: 'C', sets: 4, rest: 30, rows: [
+              { exercise: 160, reps: '20s', seconds: 20, note: 'Use an L-sit or straddle L-sit. Hands can be elevated or on the floor.' },
+            ] },
+            { label: 'D', sets: 3, rest: 30, rows: [
+              { slot: 2127, original: 70, reps: '10', note: 'Aim for 10 reps. Dips can be weighted. Follow with feet-elevated push-ups.' }, // D1
+              { slot: 2128, original: 364, reps: 'To failure', note: 'Elevate your feet on a step.' }, // D1 continued
+              { slot: 2129, original: 1095, reps: '10', note: 'Focus on spinal segmentation.' }, // D2
+              { slot: 2130, original: 146, exercise: 147, reps: '20', note: 'Do 20 rotations using small plates or another light weight.' }, // D3
+            ] },
+          ],
+        },
+        {
+          id: 276,
+          title: 'Bodyweight - GST  Calisthenics W2 - Session 2',
+          placeholders: [],
+          blocks: [
+            { label: 'A', sets: 2, rest: 30, rows: [
+              { slot: 2131, original: 1096, reps: '20', perSide: true }, // Row 40
+              { slot: 2132, original: 148, reps: '10', note: '10 reps plus a 10-count hold. Lie on your stomach with your arms overhead.' },
+              { slot: 2133, original: 53, exercise: 2256, reps: '10', note: 'Raise a plate out in front with straight arms.' },
+            ] },
+            { label: 'B', sets: 4, rest: 30, rows: [
+              { slot: 2134, original: 1097, reps: '60s', seconds: 60, note: 'Use parallettes and sliders. Hold a plank and crunch the knees in.' },
+            ] },
+            { label: 'C', sets: 4, rest: 30, rows: [
+              { slot: 2135, original: 1098, reps: '20s', seconds: 20 },
+              { slot: 2136, original: 1099, reps: '60s', seconds: 60, note: 'Pause on each rep. Use parallettes and sliders.' },
+            ] },
+            { label: 'D', sets: 3, rest: 30, rows: [
+              { slot: 2137, original: 76, reps: '10', note: 'Zottman curls or banded elbow hinges.' },
+              { slot: 2138, original: 1100, reps: '10' },
+              { slot: 2139, original: 384, reps: '10', perSide: true },
+            ] },
+          ],
+        },
+      ];
+
+      const verified = [];
+      for (const workout of workouts) {
+        const template = pool.query(
+          "SELECT id FROM workouts WHERE id = ? AND title = ? AND program_id = 29 AND owner_user_id IS NULL",
+          [workout.id, workout.title],
+        ).rows[0];
+        const current = pool.query('SELECT id, exercise_id, group_label FROM workout_exercises WHERE workout_id = ?', [workout.id]).rows;
+        const imported = workout.blocks.flatMap(block => block.rows).filter(row => row.slot != null);
+        const matchesImport = current.length === imported.length + workout.placeholders.length
+          && imported.every(row => current.some(existing => existing.id === row.slot
+            && existing.exercise_id === row.original && existing.group_label == null));
+        const placeholders = workout.placeholders.every(([slot, exercise, position]) => pool.query(`
+          SELECT 1 FROM workout_exercises
+          WHERE id = ? AND workout_id = ? AND exercise_id = ? AND order_index = ?
+            AND sets = 3 AND reps = '10' AND rest_secs = 30 AND group_type IS NULL AND group_label IS NULL
+            AND notes IS NULL AND duration_secs IS NULL AND prescribed_weight IS NULL AND interval_structure IS NULL
+            AND NOT EXISTS (SELECT 1 FROM workout_exercise_meta WHERE workout_exercise_id = workout_exercises.id)
+            AND NOT EXISTS (SELECT 1 FROM workout_exercise_alternates WHERE workout_exercise_id = workout_exercises.id)
+        `, [slot, workout.id, exercise, position]).rows.length === 1);
+
+        if (template && matchesImport && placeholders) verified.push(workout);
+        else console.log(`[migrations] GST workout ${workout.id}: source rows did not match, skipped`);
+      }
+      if (!verified.length) return;
+      backupDatabase();
+
+      pool.transaction(() => {
+        for (const workout of verified) {
+          // These exact seed rows predate the worksheet import. They have no
+          // slot metadata or alternatives, and workout logs use exercise IDs.
+          for (const [slot] of workout.placeholders) {
+            pool.query('DELETE FROM workout_exercises WHERE workout_id = ? AND id = ?', [workout.id, slot]);
+          }
+
+          let order = 0;
+          for (const block of workout.blocks) {
+            const type = block.rows.length > 1 ? 'superset' : 'regular';
+            for (const row of block.rows) {
+              const values = [
+                row.exercise ?? row.original, order++, block.sets, row.reps, row.seconds ?? null,
+                block.rest, type, block.label, row.note ?? null,
+              ];
+              let slot = row.slot;
+              if (slot != null) {
+                pool.query(`
+                  UPDATE workout_exercises
+                  SET exercise_id = ?, order_index = ?, sets = ?, reps = ?, duration_secs = ?,
+                      rest_secs = ?, group_type = ?, group_label = ?, notes = COALESCE(notes, ?)
+                  WHERE workout_id = ? AND id = ?
+                `, [...values, workout.id, slot]);
+              } else {
+                slot = pool.query(`
+                  INSERT INTO workout_exercises
+                    (exercise_id, order_index, sets, reps, duration_secs, rest_secs, group_type, group_label, notes, workout_id)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+                `, [...values, workout.id]).rows[0].id;
+              }
+              if (row.perSide) {
+                pool.query(`
+                  INSERT INTO workout_exercise_meta (workout_exercise_id, per_side)
+                  VALUES (?, 'side') ON CONFLICT(workout_exercise_id) DO UPDATE SET per_side = excluded.per_side
+                `, [slot]);
+              }
+            }
+          }
+        }
+      });
+    },
+  },
 ];
 
 export function runMigrations() {

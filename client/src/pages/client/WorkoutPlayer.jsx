@@ -218,7 +218,9 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
     if (tt === 'Duration' || tt === 'duration' || looksLikeTime) return val;
     if (tt === 'Calories' || tt === 'calories') return val + ' cal';
     if (tt === 'Distance' || tt === 'Meters') return val + 'm';
-    return val + ' reps';
+    if (/^to failure$/i.test(val)) return val;
+    const side = /^\d+(?:-\d+)?$/.test(val) ? exPerSide(ex) : null;
+    return val + ' reps' + (side ? ` / ${side}` : '');
   };
   const currentStep = steps[currentIdx];
   const currentEx = currentStep?.exercise;

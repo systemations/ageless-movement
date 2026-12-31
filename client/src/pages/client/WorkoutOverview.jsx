@@ -192,7 +192,7 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
     }
     if (tt === 'Calories' || tt === 'calories') return val + ' cal' + sideLabel;
     if (tt === 'Distance' || tt === 'Meters') return val + 'm' + sideLabel;
-    return val + ' reps' + sideLabel;
+    return /^to failure$/i.test(val) ? val + sideLabel : val + ' reps' + sideLabel;
   };
 
   // Render a concise human-readable summary of an interval phase list.

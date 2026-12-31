@@ -50,7 +50,10 @@ export default function ExerciseDetailModal({
       display: 'flex', flexDirection: 'column',
     }} onClick={onClose}>
       <div style={{
-        flex: 1, display: 'flex', flexDirection: 'column', maxHeight: '100vh',
+        // minHeight 0 keeps this inside the overlay so the info panel scrolls to its
+        // end. Don't size it with 100vh: in the iPhone home-screen app that is
+        // taller than the visible area and hides the last part.
+        flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column',
         // Fixed inset:0 overlays bypass .app-shell's notch padding, so clear the
         // status bar here or it covers the Back button.
         background: '#000', paddingTop: 'env(safe-area-inset-top, 0px)',

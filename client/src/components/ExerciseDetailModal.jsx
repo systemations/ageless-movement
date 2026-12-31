@@ -94,6 +94,7 @@ export default function ExerciseDetailModal({
             <iframe
               key={`${exercise.exercise_id || exercise.id}-${isMuted}`}
               src={embedUrl}
+              referrerPolicy={embedUrl.startsWith('https://www.youtube.com/') ? 'strict-origin-when-cross-origin' : undefined}
               width="100%" height="100%"
               frameBorder="0"
               allow="autoplay; fullscreen; picture-in-picture"

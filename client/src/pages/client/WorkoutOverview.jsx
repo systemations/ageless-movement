@@ -6,6 +6,7 @@ import ExerciseDetailModal from '../../components/ExerciseDetailModal';
 import ExerciseThumb, { getExerciseLabel } from '../../components/ExerciseThumb';
 import FavButton from '../../components/FavButton';
 import WorkoutThumb from '../../components/WorkoutThumb';
+import { getWorkoutBlocks } from '../../lib/workoutBlocks';
 import { formatTargetWeight, formatLastLogged, formatEffort } from '../../lib/prescribedWeight';
 
 const BLOCK_COLORS = {
@@ -156,25 +157,7 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
   const { workout, exercises } = data;
   const isFollowAlong = workout?.workout_type === 'follow_along';
 
-  // Group exercises by group_label (A, B, C, D...) so supersets with different letters stay separate
-  const groups = [];
-  let currentGroup = null;
-  exercises.forEach((ex) => {
-    const groupKey = ex.group_label || null;
-    if (groupKey && groupKey === currentGroup?.groupKey) {
-      currentGroup.exercises.push(ex);
-    } else {
-      if (currentGroup) groups.push(currentGroup);
-      currentGroup = {
-        groupKey,
-        type: ex.group_type,
-        label: ex.group_label,
-        sets: ex.sets,
-        exercises: [ex],
-      };
-    }
-  });
-  if (currentGroup) groups.push(currentGroup);
+  const groups = getWorkoutBlocks(exercises, workout.block_settings);
 
   const formatDurationSecs = (secs) => {
     if (!secs || secs <= 0) return '';
@@ -409,6 +392,12 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
       {!isFollowAlong && groups.map((group, gi) => {
         const blockColor = getBlockColor(group.type);
         const blockLabel = getBlockLabel(group.type, group.label, group.sets);
+        const roundRest = group.runsRounds && group.sets > 1 ? group.restBetweenRounds : 0;
+        const hasNextBlock = gi < groups.length - 1;
+        const rest = roundRest || (hasNextBlock ? group.restAfter : 0);
+        const restLabel = group.runsRounds
+          ? (roundRest ? 'Rest after each round' : 'Rest after the block')
+          : 'Rest';
 
         return (
           <div key={gi} style={{
@@ -436,7 +425,7 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
                   </span>
                 </div>
                 <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-tertiary)' }}>
-                  {group.sets} {group.sets === 1 ? 'set' : 'sets'}
+                  {group.sets} {group.runsRounds ? (group.sets === 1 ? 'round' : 'rounds') : (group.sets === 1 ? 'set' : 'sets')}
                 </span>
               </div>
             )}
@@ -449,7 +438,7 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
               return (
                 <div
                   key={originalEx.id}
-                  onClick={() => setShowExDetail(ex)}
+                  onClick={() => setShowExDetail({ exercise: ex, showExerciseRest: !group.runsRounds })}
                   style={{
                     display: 'flex', alignItems: 'center', gap: 12, padding: '12px 0',
                     borderBottom: '1px solid rgba(255,255,255,0.04)',
@@ -522,14 +511,14 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
               );
             })}
 
-            {/* Rest between groups */}
-            {group.type && gi < groups.length - 1 && (
+            {/* Round or block rest is shown once below the exercises. */}
+            {group.type && rest > 0 && (
               <div style={{
                 display: 'flex', alignItems: 'center', gap: 8, padding: '10px 0',
                 color: 'var(--text-tertiary)', fontSize: 13,
               }}>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-                Rest {(() => { const s = group.exercises[0]?.rest_secs || 30; return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`; })()}
+                {restLabel} · {Math.floor(rest / 60)}:{String(rest % 60).padStart(2, '0')}
               </div>
             )}
           </div>
@@ -628,21 +617,22 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
       {/* Exercise Detail Modal */}
       {showExDetail && (
         <ExerciseDetailModal
-          exercise={showExDetail}
+          exercise={showExDetail.exercise}
+          showExerciseRest={showExDetail.showExerciseRest}
           onClose={() => setShowExDetail(null)}
           onSwap={(alt) => {
             if (alt === null) {
-              handleResetSwap(showExDetail.id);
+              handleResetSwap(showExDetail.exercise.id);
             } else {
-              handleSwap(showExDetail.id, alt);
+              handleSwap(showExDetail.exercise.id, alt);
             }
           }}
-          clientDurationOverride={durationOverrides[showExDetail.id] ?? null}
+          clientDurationOverride={durationOverrides[showExDetail.exercise.id] ?? null}
           onSetDurationOverride={(secs) => {
             setDurationOverrides(prev => {
               const next = { ...prev };
-              if (secs == null) delete next[showExDetail.id];
-              else next[showExDetail.id] = secs;
+              if (secs == null) delete next[showExDetail.exercise.id];
+              else next[showExDetail.exercise.id] = secs;
               return next;
             });
           }}

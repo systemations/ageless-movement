@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { getVimeoEmbedUrl } from '../../components/VimeoEmbed';
 import ExerciseDetailModal from '../../components/ExerciseDetailModal';
@@ -6,6 +6,7 @@ import ExerciseThumb, { getExerciseLabel } from '../../components/ExerciseThumb'
 import { modal } from '../../components/Modal';
 import { invalidateTodayCache } from '../../components/EnhancedToday';
 import { invalidate } from '../../lib/apiCache';
+import { getWorkoutBlocks, getWorkoutSteps } from '../../lib/workoutBlocks';
 import { formatTargetWeight, formatLastLogged, prefillWeight, formatEffort } from '../../lib/prescribedWeight';
 
 // Block colour palette must match WorkoutBuilder admin and WorkoutOverview
@@ -21,31 +22,13 @@ const BLOCK_COLORS = {
 };
 const STANDARD_BLOCK_COLOR = '#FF8C00';
 
-// Build a lookup: exercise.id → { label, color } based on the workout's
-// block grouping. Lets the player flat list show A / B1 / C... thumbs
-// without re-grouping at every render.
-function buildBlockMap(exercises) {
-  const groups = [];
-  let cur = null;
-  exercises.forEach((ex) => {
-    const key = ex.group_label || null;
-    if (key && key === cur?.key) {
-      cur.items.push(ex);
-    } else {
-      if (cur) groups.push(cur);
-      cur = { key, type: ex.group_type, items: [ex] };
-    }
-  });
-  if (cur) groups.push(cur);
-
-  const map = {};
-  groups.forEach((g, gi) => {
-    const color = g.type ? (BLOCK_COLORS[g.type] || STANDARD_BLOCK_COLOR) : STANDARD_BLOCK_COLOR;
-    g.items.forEach((ex, ei) => {
-      map[ex.id] = { label: getExerciseLabel(gi, ei, g.items.length), color };
-    });
-  });
-  return map;
+function stepDisplay(step) {
+  if (!step) return {};
+  const { block, blockIndex, exerciseIndex } = step;
+  return {
+    label: getExerciseLabel(blockIndex, exerciseIndex, block.exercises.length),
+    color: BLOCK_COLORS[block.type] || STANDARD_BLOCK_COLOR,
+  };
 }
 
 // Web Audio API tone generator -- no external files needed
@@ -108,6 +91,11 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
   const [countdown, setCountdown] = useState(3);
   const [prepCountdown, setPrepCountdown] = useState(0);
   const [currentIdx, setCurrentIdx] = useState(0);
+  const restStartedAt = useRef(null);
+  const steps = useMemo(
+    () => getWorkoutSteps(getWorkoutBlocks(exercises, workout.block_settings)),
+    [exercises, workout.block_settings],
+  );
   const [elapsed, setElapsed] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -232,7 +220,8 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
     if (tt === 'Distance' || tt === 'Meters') return val + 'm';
     return val + ' reps';
   };
-  const currentEx = exercises[currentIdx];
+  const currentStep = steps[currentIdx];
+  const currentEx = currentStep?.exercise;
   const currentPhases = Array.isArray(currentEx?.interval_structure) && currentEx.interval_structure.length > 0
     ? currentEx.interval_structure
     : null;
@@ -261,10 +250,6 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
     const v = String(ps).toLowerCase();
     return (v === '' || v === 'none' || v === '0') ? null : v.replace(/_/g, ' ');
   };
-  const exRestSecs = (ex) => {
-    const r = Number(ex?.rest_secs);
-    return Number.isFinite(r) && r > 0 ? r : 30;
-  };
   // Build the segment list for timing an exercise (two sides => two segments).
   const exerciseSegments = (ex) => {
     const secs = exDurationSecs(ex);
@@ -274,7 +259,14 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
     return [{ secs, label: ex?.name || 'Work' }];
   };
   const startExerciseTimer = () => startTimer(exerciseSegments(currentEx), currentEx?.name || 'Timer', null, currentIdx);
-  const startRestTimer = (onDone = null) => startTimer([{ secs: exRestSecs(currentEx), label: 'Rest' }], 'Rest', onDone);
+  const startRestTimer = (onDone = null) => {
+    if (!currentStep?.restSecs) return;
+    restStartedAt.current = currentIdx;
+    const label = currentStep.endsRound
+      ? (currentStep.block.type === 'superset' ? 'Superset rest' : 'Round rest')
+      : 'Rest';
+    startTimer([{ secs: currentStep.restSecs, label }], label, onDone);
+  };
 
   // Keep the timer in sync with the active exercise. When the exercise changes,
   // any leftover exercise timer is dropped, and (in auto mode) a timed exercise
@@ -302,12 +294,14 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
     }
   }, [currentIdx]);
 
+  const resting = Boolean(timer && timer.forIdx == null);
+
   // Per-phase countdown. Ticks only while the workout is active + not paused
   // + the current exercise has phases. When a phase hits 0, we advance
   // automatically to the next phase or the next exercise.
   useEffect(() => {
     clearInterval(intervalTimerRef.current);
-    if (phase !== 'active' || isPaused || !currentPhases) return;
+    if (phase !== 'active' || isPaused || resting || !currentPhases) return;
     intervalTimerRef.current = setInterval(() => {
       setIntervalPhaseSecsLeft(prev => {
         if (prev <= 1) {
@@ -327,7 +321,7 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
       });
     }, 1000);
     return () => clearInterval(intervalTimerRef.current);
-  }, [phase, isPaused, currentPhases, intervalPhaseIdx]);
+  }, [phase, isPaused, resting, currentIdx, currentPhases, intervalPhaseIdx]);
 
   // Skip/back within the current exercise's phase list. Used by the phase
   // navigation buttons when the workout is in interval mode.
@@ -349,15 +343,17 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
       setIntervalPhaseSecsLeft(Number(currentPhases[prevIdx]?.duration_secs) || 0);
     }
   };
-  const progressPct = exercises.length > 0 ? ((currentIdx + 1) / exercises.length) * 100 : 0;
-  const blockMap = buildBlockMap(exercises);
-  const currentBlockInfo = blockMap[currentEx?.id] || {};
+  const progressPct = steps.length > 0 ? ((currentIdx + 1) / steps.length) * 100 : 0;
+  const currentBlockInfo = stepDisplay(currentStep);
 
-  const handleNext = () => {
+  const advanceStep = () => {
+    stopTimer();
+    restStartedAt.current = null;
     if (settings.completeWhistle) playTone('whistle');
-    if (currentIdx < exercises.length - 1) {
+    if (currentIdx < steps.length - 1) {
+      const nextStep = steps[currentIdx + 1];
       setCurrentIdx(currentIdx + 1);
-      if (settings.prepTime) {
+      if (settings.prepTime && (currentStep.round == null || nextStep.block !== currentStep.block)) {
         setPrepCountdown(5);
         setPhase('prep');
       }
@@ -365,19 +361,40 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
       setPhase('complete');
     }
   };
+  const handleNext = () => {
+    if (currentStep?.round != null && currentStep.restSecs > 0
+      && settings.timerMode === 'auto' && restStartedAt.current !== currentIdx) {
+      startRestTimer(advanceStep);
+    } else {
+      advanceStep();
+    }
+  };
   const handlePrev = () => {
-    if (currentIdx > 0) setCurrentIdx(currentIdx - 1);
+    if (currentIdx > 0) {
+      stopTimer();
+      restStartedAt.current = null;
+      setCurrentIdx(currentIdx - 1);
+    }
   };
 
-  const handleLogSave = (exerciseId, sets) => {
-    setLoggedSets({ ...loggedSets, [exerciseId]: sets });
+  const handleLogSave = (sets) => {
+    const { exercise, round } = showLog;
+    setLoggedSets(logs => {
+      const stored = [...(logs[exercise.id] || [])];
+      if (round != null) stored[round - 1] = sets[0];
+      return { ...logs, [exercise.id]: round == null ? sets : stored };
+    });
     setShowLog(null);
-    const loggedEx = exercises.find(e => e.exercise_id === exerciseId) || currentEx;
-    if (settings.timerMode === 'auto') {
-      // Rest timer kicks in on log; if Auto Forward is on, advance once rest ends.
-      startTimer([{ secs: exRestSecs(loggedEx), label: 'Rest' }], 'Rest', settings.autoForward ? handleNext : null);
+
+    // Logging an upcoming exercise is a record edit. Only the active
+    // exercise can start its rest or advance the workout.
+    if (exercise.id !== currentEx?.id || round !== currentStep.round) return;
+    if (settings.timerMode === 'auto' && currentStep.restSecs > 0 && restStartedAt.current !== currentIdx) {
+      startRestTimer(settings.autoForward ? advanceStep : null);
     } else if (settings.autoForward) {
-      handleNext();
+      advanceStep();
+    } else if (!resting) {
+      stopTimer();
     }
   };
 
@@ -389,11 +406,11 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
     }
     try {
       const exerciseLogs = [];
-      Object.entries(loggedSets).forEach(([exId, sets]) => {
-        sets.forEach((s, i) => {
-          exerciseLogs.push({ exercise_id: parseInt(exId), set_number: i + 1, reps: s.reps, weight: s.weight });
+      for (const exercise of exercises) {
+        loggedSets[exercise.id]?.forEach((s, index) => {
+          if (s) exerciseLogs.push({ exercise_id: exercise.exercise_id, set_number: index + 1, reps: s.reps, weight: s.weight });
         });
-      });
+      }
       // If the client applied a duration override on any exercise, stamp
       // the log as customized and record what the coach had prescribed so
       // the coach-side view can show the delta.
@@ -438,8 +455,8 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
 
   // ===== PREP COUNTDOWN SCREEN =====
   if (phase === 'prep') {
-    const nextEx = exercises[currentIdx];
-    const nextBlockInfo = blockMap[nextEx?.id] || {};
+    const nextEx = currentEx;
+    const nextBlockInfo = currentBlockInfo;
     return (
       <div style={{
         position: 'fixed', inset: 0, background: 'var(--bg-primary)', zIndex: 300,
@@ -579,8 +596,8 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
           <p style={{ fontSize: 12, color: 'var(--accent-orange)', fontWeight: 600, marginBottom: 4 }}>
             {currentPhases
               ? `Phase ${intervalPhaseIdx + 1} of ${currentPhases.length}`
-              : (currentEx?.group_type && !['regular', 'standard', 'warmup'].includes(currentEx.group_type))
-                ? `${currentEx.group_type.charAt(0).toUpperCase() + currentEx.group_type.slice(1)} ${Math.floor(currentIdx / 3) + 1} / ${currentEx.sets}`
+              : currentStep?.round != null
+                ? `${currentBlockInfo.label} · Round ${currentStep.round} / ${currentStep.block.sets}`
                 : `Set 1 / ${currentEx?.sets || 1}`}
           </p>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
@@ -671,8 +688,14 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
           )}
         </div>
 
+        {settings.timerMode === 'manual' && currentStep?.round != null && currentStep.restSecs > 0 && !resting && (
+          <button type="button" className="btn-secondary" onClick={() => startRestTimer()} style={{ margin: '8px 0' }}>
+            {currentStep.endsRound ? 'Start round rest' : 'Start transition rest'} · {formatTime(currentStep.restSecs)}
+          </button>
+        )}
+
         {/* Logged sets for current exercise */}
-        {loggedSets[currentEx?.exercise_id]?.map((s, i) => (
+        {loggedSets[currentEx?.id]?.map((s, i) => s && (
           <div key={i} style={{ display: 'flex', gap: 8, padding: '6px 0', color: 'var(--text-secondary)', fontSize: 13 }}>
             <span>{i + 1}.</span>
             <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{s.reps}</span> {(() => { const tt = currentEx?.meta_tracking_type || currentEx?.tracking_type || 'Repetitions'; return tt === 'Duration' || tt === 'duration' ? '' : tt === 'Calories' ? 'cal' : 'reps'; })()} {s.weight ? <><span> - </span><span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{s.weight}</span> kg</> : ''}
@@ -681,12 +704,13 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
 
         {/* Upcoming exercises */}
         <div style={{ marginTop: 16 }}>
-          {exercises.slice(currentIdx + 1, currentIdx + 4).map((ex) => {
-            const info = blockMap[ex.id] || {};
+          {steps.slice(currentIdx + 1, currentIdx + 4).map(step => {
+            const { exercise: ex, round } = step;
+            const info = stepDisplay(step);
             return (
               <div
-                key={ex.id}
-                onClick={() => setShowExDetail(ex)}
+                key={`${ex.id}-${round}`}
+                onClick={() => setShowExDetail(step)}
                 style={{
                   display: 'flex', alignItems: 'center', gap: 12, padding: '8px 0',
                   borderTop: '1px solid rgba(255,255,255,0.04)', cursor: 'pointer',
@@ -705,7 +729,7 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
                   <p style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{formatExValue(ex)}</p>
                 </div>
                 <button
-                  onClick={(e) => { e.stopPropagation(); setShowLog(ex); }}
+                  onClick={(e) => { e.stopPropagation(); setShowLog(step); }}
                   style={{
                     width: 28, height: 28, borderRadius: '50%', background: 'var(--accent)',
                     display: 'flex', alignItems: 'center', justifyContent: 'center', border: 'none', flexShrink: 0,
@@ -756,7 +780,7 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
         display: 'flex', alignItems: 'center', justifyContent: 'space-around', padding: '12px 24px 16px',
         background: 'var(--bg-primary)', flexShrink: 0,
       }}>
-        <button onClick={handlePrev} disabled={currentIdx === 0} style={{
+        <button aria-label="Previous exercise" onClick={handlePrev} disabled={currentIdx === 0} style={{
           width: 48, height: 48, borderRadius: '50%', border: '2px solid var(--accent-mint)',
           background: 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center',
           opacity: currentIdx === 0 ? 0.3 : 1,
@@ -764,7 +788,7 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent-mint)" strokeWidth="2.5"><polyline points="15 18 9 12 15 6"/></svg>
         </button>
 
-        <button onClick={() => setShowLog(currentEx)} style={{
+        <button aria-label="Log current exercise" onClick={() => setShowLog(currentStep)} style={{
           width: 48, height: 48, borderRadius: '50%', background: 'none', border: 'none',
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           color: 'var(--accent)',
@@ -774,19 +798,25 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
 
         {/* In-app timer button - times the current exercise (or a rest) so the
             client never has to leave the app for their phone's clock. */}
-        <button onClick={() => {
-          if (timer) { stopTimer(); return; }
-          if (exIsDuration(currentEx)) startExerciseTimer();
-          else startRestTimer();
-        }} style={{
-          width: 48, height: 48, borderRadius: '50%', border: '2px solid var(--accent-mint)',
-          background: timer ? 'var(--accent-mint)' : 'transparent',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
-        }}>
+        <button
+          aria-label={timer ? 'Stop timer' : exIsDuration(currentEx) ? 'Start exercise timer' : 'Start rest timer'}
+          disabled={!timer && !exIsDuration(currentEx) && !currentStep?.restSecs}
+          onClick={() => {
+            if (timer) { stopTimer(); return; }
+            if (exIsDuration(currentEx)) startExerciseTimer();
+            else startRestTimer();
+          }}
+          style={{
+            width: 48, height: 48, borderRadius: '50%', border: '2px solid var(--accent-mint)',
+            background: timer ? 'var(--accent-mint)' : 'transparent',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            cursor: timer || exIsDuration(currentEx) || currentStep?.restSecs ? 'pointer' : 'default',
+            opacity: timer || exIsDuration(currentEx) || currentStep?.restSecs ? 1 : 0.3,
+          }}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={timer ? '#000' : 'var(--accent-mint)'} strokeWidth="2.2"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/><path d="M9 2h6"/></svg>
         </button>
 
-        <button onClick={handleNext} style={{
+        <button aria-label="Next exercise" onClick={handleNext} style={{
           width: 48, height: 48, borderRadius: '50%', background: 'var(--accent)',
           display: 'flex', alignItems: 'center', justifyContent: 'center', border: 'none',
         }}>
@@ -896,19 +926,32 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
 
       {/* ===== LOG EXERCISE MODAL ===== */}
       {showLog && (
-        <LogExerciseModal exercise={showLog} onSave={handleLogSave} onClose={() => setShowLog(null)} existing={loggedSets[showLog.exercise_id]} />
+        <LogExerciseModal
+          exercise={showLog.exercise}
+          round={showLog.round}
+          onSave={handleLogSave}
+          onClose={() => setShowLog(null)}
+          existing={loggedSets[showLog.exercise.id]}
+        />
       )}
 
       {/* ===== EXERCISE DETAIL MODAL ===== */}
       {showExDetail && (
-        <ExerciseDetailModal exercise={showExDetail} onClose={() => setShowExDetail(null)} />
+        <ExerciseDetailModal
+          exercise={showExDetail.exercise}
+          showExerciseRest={!showExDetail.block.runsRounds}
+          onClose={() => setShowExDetail(null)}
+        />
       )}
     </div>
   );
 }
 
-function LogExerciseModal({ exercise, onSave, onClose, existing }) {
-  const [sets, setSets] = useState(existing || Array.from({ length: exercise.sets || 3 }, (_, i) => ({ reps: parseInt(exercise.reps) || 10, weight: prefillWeight(exercise, i) })));
+function LogExerciseModal({ exercise, round, onSave, onClose, existing }) {
+  const defaultSet = index => ({ reps: parseInt(exercise.reps) || 10, weight: prefillWeight(exercise, index) });
+  const [sets, setSets] = useState(() => round == null
+    ? existing || Array.from({ length: exercise.sets || 3 }, (_, index) => defaultSet(index))
+    : [existing?.[round - 1] || defaultSet(round - 1)]);
   const [notes, setNotes] = useState('');
 
   const addSet = () => setSets([...sets, { reps: parseInt(exercise.reps) || 10, weight: sets.length ? (sets[sets.length - 1].weight || 0) : prefillWeight(exercise, 0) }]);
@@ -959,7 +1002,7 @@ function LogExerciseModal({ exercise, onSave, onClose, existing }) {
               display: 'flex', alignItems: 'center', gap: 12, padding: '10px 0',
               borderBottom: i < sets.length - 1 ? '1px solid var(--divider)' : 'none',
             }}>
-              <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-secondary)', width: 40 }}>Set {i + 1}</span>
+              <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-secondary)', width: 40 }}>{round == null ? `Set ${i + 1}` : `Round ${round}`}</span>
               <input
                 type="number" value={s.reps} onChange={e => updateSet(i, 'reps', e.target.value)}
                 style={{ width: 60, background: 'var(--bg-primary)', border: '1px solid var(--divider)', borderRadius: 8, padding: '8px 10px', color: 'var(--text-primary)', fontSize: 15, fontWeight: 600, textAlign: 'center' }}
@@ -970,29 +1013,33 @@ function LogExerciseModal({ exercise, onSave, onClose, existing }) {
                 style={{ width: 60, background: 'var(--bg-primary)', border: '1px solid var(--divider)', borderRadius: 8, padding: '8px 10px', color: 'var(--text-primary)', fontSize: 15, fontWeight: 600, textAlign: 'center' }}
               />
               <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>kg</span>
-              <button
-                onClick={() => removeSet(i)}
-                style={{
-                  width: 28, height: 28, borderRadius: '50%', border: 'none', flexShrink: 0,
-                  background: sets.length <= 1 ? 'transparent' : 'rgba(255,69,58,0.15)',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  opacity: sets.length <= 1 ? 0.2 : 1, cursor: sets.length <= 1 ? 'default' : 'pointer',
-                }}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={sets.length <= 1 ? 'var(--text-tertiary)' : '#FF453A'} strokeWidth="2.5">
-                  <line x1="5" y1="12" x2="19" y2="12"/>
-                </svg>
-              </button>
+              {round == null && (
+                <button
+                  onClick={() => removeSet(i)}
+                  style={{
+                    width: 28, height: 28, borderRadius: '50%', border: 'none', flexShrink: 0,
+                    background: sets.length <= 1 ? 'transparent' : 'rgba(255,69,58,0.15)',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    opacity: sets.length <= 1 ? 0.2 : 1, cursor: sets.length <= 1 ? 'default' : 'pointer',
+                  }}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={sets.length <= 1 ? 'var(--text-tertiary)' : '#FF453A'} strokeWidth="2.5">
+                    <line x1="5" y1="12" x2="19" y2="12"/>
+                  </svg>
+                </button>
+              )}
             </div>
           ))}
         </div>
 
-        <button onClick={addSet} style={{
-          width: '100%', padding: '12px', background: 'var(--bg-card)', border: 'none', borderRadius: 12,
-          color: 'var(--accent)', fontSize: 14, fontWeight: 600, marginBottom: 16,
-        }}>
-          + Add More
-        </button>
+        {round == null && (
+          <button onClick={addSet} style={{
+            width: '100%', padding: '12px', background: 'var(--bg-card)', border: 'none', borderRadius: 12,
+            color: 'var(--accent)', fontSize: 14, fontWeight: 600, marginBottom: 16,
+          }}>
+            + Add More
+          </button>
+        )}
 
         <div style={{ marginBottom: 16 }}>
           <p style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Notes</p>
@@ -1003,7 +1050,7 @@ function LogExerciseModal({ exercise, onSave, onClose, existing }) {
           />
         </div>
 
-        <button className="btn-primary" onClick={() => onSave(exercise.exercise_id, sets)}>Save</button>
+        <button className="btn-primary" onClick={() => onSave(sets)}>Save</button>
       </div>
     </div>
   );

@@ -3,7 +3,7 @@ import { getVimeoEmbedUrl } from './VimeoEmbed';
 import WorkoutThumb from './WorkoutThumb';
 
 export default function ExerciseDetailModal({
-  exercise: entry, onClose, onSwap, showDemoStill = false,
+  exercise: entry, onClose, onSwap, showDemoStill = false, showExerciseRest = true,
   clientDurationOverride,    // number (secs) | null - session override
   onSetDurationOverride,     // (secs | null) => void - sent to parent
 }) {
@@ -347,7 +347,7 @@ export default function ExerciseDetailModal({
                   }
                   return null;
                 })()}
-                {exercise.rest_secs > 0 && (
+                {showExerciseRest && exercise.rest_secs > 0 && (
                   <div>
                     <p style={{ fontSize: 11, color: 'var(--text-tertiary)', marginBottom: 2 }}>Rest</p>
                     <p style={{ fontSize: 16, fontWeight: 700 }}>{exercise.rest_secs}s</p>

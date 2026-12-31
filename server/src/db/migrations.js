@@ -21,6 +21,14 @@ import { DAN_PHASE_2, SESSIONS as DAN_PHASE_2_SESSIONS } from './seed-dan-phase-
 //   { name: '2026-06-10-add-mobility-program', up: () => { pool.query('INSERT ...'); } },
 const MIGRATIONS = [
   {
+    name: '2026-12-31-restore-thoracic-rotations-demo',
+    up: () => pool.query(`
+      UPDATE exercises
+      SET demo_video_url = ?
+      WHERE id = 1293 AND name = 'Thoracic Rotations' AND demo_video_url = ?
+    `, ['https://www.youtube.com/watch?v=_zENMmeAn28', 'https://vimeo.com/413788821']),
+  },
+  {
     name: '2026-12-31-exercise-demo-stills',
     up: () => pool.query(`
       CREATE TABLE IF NOT EXISTS exercise_demo_stills (

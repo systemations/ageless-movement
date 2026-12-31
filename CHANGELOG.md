@@ -19,6 +19,14 @@ Status legend (shared with SECURITY.md): ✅ Done · 🟡 In progress · ⬜ Ope
 
 ## 2026-12-31
 
+### Fix
+- `[Fix]` **Blocks loaded by the old loader scripts now survive the workout builder.** One-time
+  migration `2026-12-31-fix-legacy-block-exercise-rows`: for workouts of programs that back a
+  training block, timed exercises get their time as text in `reps` ("0:30"), "/side" is taken
+  out of `reps`, and per side is stored as `side` / `none` instead of 1 / 0. Before this, saving
+  such a workout in the builder turned holds into "10" reps, and rows showed as
+  "10/side reps / 1". Takes a database backup first. No rows added or removed.
+
 ### Feature
 - `[Feature]` **Import a plain program.** Fitness, Programs: "Import a program" loads the same
   block file as a draft program with no client and no dates (new route

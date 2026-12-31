@@ -1,6 +1,6 @@
 import bcrypt from 'bcrypt';
 import { randomBytes } from 'node:crypto';
-import pool from './pool.js';
+import pool, { backupDatabase } from './pool.js';
 import { DEFAULT_CLIENT_TASKS } from '../lib/default-tasks.js';
 import { CARLA, NEW_EXERCISES, SESSIONS as CARLA_SESSIONS } from './seed-carla-phase-1.js';
 import { DAN_PHASE_2, SESSIONS as DAN_PHASE_2_SESSIONS } from './seed-dan-phase-2.js';
@@ -1255,6 +1255,57 @@ const MIGRATIONS = [
         'UPDATE client_programs SET total_workouts = ? WHERE program_id = ?',
         [total, program.id],
       );
+    },
+  },
+  // Training blocks loaded by the old one-off loader scripts (before the block
+  // importer) stored two things in a way the workout builder cannot round
+  // trip:
+  //   - a timed exercise had duration_secs but no text in `reps`. The builder
+  //     shows and saves the time from `reps`, so a save turned a 30 second
+  //     hold into "10" reps.
+  //   - per side was stored as 1/0 with "/side" tacked onto `reps`, which
+  //     showed as "10/side reps / 1".
+  // This rewrites those rows the way the block importer writes them. Scope:
+  // only workouts of programs that back a training block. No rows are added
+  // or removed, and no other column is touched. A no-op on any database
+  // without such rows.
+  {
+    name: '2026-12-31-fix-legacy-block-exercise-rows',
+    up: () => {
+      const hasBlocks = pool.query(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'training_blocks'",
+      ).rows.length > 0;
+      if (!hasBlocks) return;
+      const scope = `workout_id IN (SELECT w.id FROM workouts w
+                       WHERE w.program_id IN (SELECT program_id FROM training_blocks WHERE program_id IS NOT NULL))`;
+      const legacySide = `id IN (SELECT workout_exercise_id FROM workout_exercise_meta WHERE per_side = '1')`;
+      const count = (where) => pool.query(`SELECT COUNT(*) AS n FROM workout_exercises WHERE ${scope} AND ${where}`).rows[0].n;
+      const timed = count("duration_secs > 0 AND (reps IS NULL OR TRIM(reps) = '')");
+      const slashed = count(`reps LIKE '%/side' AND ${legacySide}`);
+      const flags = pool.query(
+        `SELECT COUNT(*) AS n FROM workout_exercise_meta
+          WHERE per_side IN ('0', '1') AND workout_exercise_id IN (SELECT id FROM workout_exercises WHERE ${scope})`,
+      ).rows[0].n;
+      if (!timed && !slashed && !flags) return;
+      const backup = backupDatabase();
+      pool.transaction(() => {
+        pool.query(
+          `UPDATE workout_exercises
+              SET reps = printf('%d:%02d', duration_secs / 60, duration_secs % 60)
+            WHERE ${scope} AND duration_secs > 0 AND (reps IS NULL OR TRIM(reps) = '')`,
+        );
+        pool.query(
+          `UPDATE workout_exercises
+              SET reps = TRIM(SUBSTR(reps, 1, LENGTH(reps) - 5))
+            WHERE ${scope} AND reps LIKE '%/side' AND ${legacySide}`,
+        );
+        pool.query(
+          `UPDATE workout_exercise_meta
+              SET per_side = CASE per_side WHEN '1' THEN 'side' ELSE 'none' END
+            WHERE per_side IN ('0', '1') AND workout_exercise_id IN (SELECT id FROM workout_exercises WHERE ${scope})`,
+        );
+      });
+      console.log(`[migrations] legacy block rows fixed: ${timed} timed rows given time text, ${slashed} "/side" removed from reps, ${flags} per side flags rewritten, backup ${backup}`);
     },
   },
 ];

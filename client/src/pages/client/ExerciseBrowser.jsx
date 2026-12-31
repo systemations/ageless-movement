@@ -125,7 +125,7 @@ export default function ExerciseBrowser({ initialFilter, onBack }) {
       {/* Results count */}
       <div style={{ padding: '0 16px' }}>
         <p style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-          {hasMore ? `Showing ${visible.length} of ${filtered.length}` : `${filtered.length} exercises`}
+          {hasMore ? `Showing ${visible.length} of ${filtered.length}` : `${filtered.length} ${filtered.length === 1 ? 'exercise' : 'exercises'}`}
         </p>
       </div>
       </div>

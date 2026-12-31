@@ -163,7 +163,8 @@ export default function ExerciseDetailModal({
             // Spare room so the last card still clears the bottom edge if iPhone
             // reports the height too tall.
             padding: '20px 16px calc(48px + env(safe-area-inset-top, 0px) + env(safe-area-inset-bottom, 0px))',
-            overscrollBehavior: 'contain', borderRadius: '20px 20px 0 0', marginTop: -16,
+            overscrollBehavior: 'contain', borderRadius: '20px 20px 0 0',
+            marginTop: exercise.demo_variation ? 0 : -16,
             position: 'relative',
           }}>
             <h2 style={{ fontSize: 22, fontWeight: 800, marginBottom: 16 }}>{exercise.name}</h2>

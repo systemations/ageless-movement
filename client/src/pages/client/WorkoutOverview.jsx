@@ -106,6 +106,9 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
             : ex.interval_structure,
           thumbnail_url: swap.thumbnail_url || ex.thumbnail_url,
           demo_video_url: swap.demo_video_url || null,
+          demo_still_url: swap.demo_still_url || null,
+          demo_variation: swap.demo_variation || null,
+          demo_setup_only: swap.demo_setup_only || false,
           _swapped_to: swap.name,
         };
       }
@@ -268,6 +271,9 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
           : ex.interval_structure,
         thumbnail_url: swap.thumbnail_url || ex.thumbnail_url,
         demo_video_url: swap.demo_video_url || null,
+        demo_still_url: swap.demo_still_url || null,
+        demo_variation: swap.demo_variation || null,
+        demo_setup_only: swap.demo_setup_only || false,
       };
     }
     if (durOverride != null) {
@@ -450,9 +456,9 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
                     cursor: 'pointer',
                   }}
                 >
-                  {/* Block letter tile (no exercise thumbnails inside workouts) */}
                   <ExerciseThumb
                     name={ex.name}
+                    thumbnailUrl={ex.demo_variation ? ex.thumbnail_url : undefined}
                     label={positionLabel}
                     color={blockColor || '#FF8C00'}
                     size={42}

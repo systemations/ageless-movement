@@ -1327,6 +1327,46 @@ const MIGRATIONS = [
       console.log(`[migrations] legacy block rows fixed: ${timed} timed rows given time text, ${slashed} "/side" removed from reps, ${flags} per side flags rewritten, backup ${backup}`);
     },
   },
+  {
+    name: '2026-12-31-cossack-and-bulgarian-variations',
+    up: () => pool.transaction(() => {
+      const displayName = pool.query("SELECT 1 FROM pragma_table_info('exercises') WHERE name = 'display_name'").rows[0];
+      if (!displayName) pool.query('ALTER TABLE exercises ADD COLUMN display_name TEXT');
+
+      const variants = [
+        [65, 'Cossack Squat (Bodyweight)', 'Bodyweight', null],
+        [51, 'Bulgarian Split Squat (Bodyweight)', 'Bench', 'https://vimeo.com/771314689#t=7s&end=32s'],
+        [51, 'Bulgarian Split Squat (Weighted)', 'Bench, Dumbbells', 'https://vimeo.com/771314689#t=33s&end=57s'],
+      ];
+      for (const [baseId, name, equipment, demo] of variants) {
+        pool.query(`
+          INSERT INTO exercises (
+            name, display_name, description, body_part, equipment, exercise_type, target_area,
+            tracking_fields, per_side, tags, status, demo_video_url
+          )
+          SELECT ?, ?, description, body_part, ?, exercise_type, target_area, tracking_fields,
+                 per_side, tags, status, ?
+          FROM exercises
+          WHERE id = ? AND NOT EXISTS (SELECT 1 FROM exercises WHERE name = ?)
+        `, [name, name, equipment, demo, baseId, name]);
+      }
+
+      pool.query(`
+        UPDATE exercises
+        SET demo_video_url = 'https://vimeo.com/768740397#t=38s&end=61s',
+            equipment = COALESCE(NULLIF(equipment, ''), 'Step, Dumbbells')
+        WHERE id = 2087 AND name = 'Dual DB/KB Front Foot Elevated Split Squats'
+          AND COALESCE(demo_video_url, '') = ''
+      `);
+
+      // The imported double-elevated progression shared a rear-foot-only demo.
+      pool.query(`
+        UPDATE exercises SET demo_video_url = NULL, thumbnail_url = NULL
+        WHERE id = 1628 AND name = 'Bulgarian Split Squat (elevate front foot also)'
+          AND demo_video_url = 'https://vimeo.com/771314689'
+      `);
+    }),
+  },
 ];
 
 export function runMigrations() {

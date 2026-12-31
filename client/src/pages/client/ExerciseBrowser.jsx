@@ -45,13 +45,17 @@ export default function ExerciseBrowser({ initialFilter, onBack }) {
   }, [initialFilter]);
 
   useEffect(() => {
-    const params = new URLSearchParams();
+    const controller = new AbortController();
+    const params = new URLSearchParams({ view: 'library' });
     if (search) params.set('search', search);
-    fetch(`/api/explore/exercises?${params}`, { headers: { Authorization: `Bearer ${token}` } })
+    fetch(`/api/explore/exercises?${params}`, {
+      signal: controller.signal, headers: { Authorization: `Bearer ${token}` },
+    })
       .then(r => r.json())
       .then(d => { setExercises(d.exercises || []); setLoading(false); })
-      .catch(() => setLoading(false));
-  }, [search]);
+      .catch(error => { if (error.name !== 'AbortError') setLoading(false); });
+    return () => controller.abort();
+  }, [search, token]);
 
   // Reset the visible window whenever the result set changes (new search or
   // category) so the user always starts back at the first page.
@@ -136,7 +140,10 @@ export default function ExerciseBrowser({ initialFilter, onBack }) {
             padding: '12px 16px 0',
           }}>
             {visible.map(ex => (
-              <div key={ex.id} onClick={() => setSelectedExercise(ex)} style={{ cursor: 'pointer' }}>
+              <button
+                type="button" key={ex.id} onClick={() => setSelectedExercise(ex)}
+                style={{ cursor: 'pointer', alignSelf: 'start', textAlign: 'left', color: 'inherit', minWidth: 0 }}
+              >
                 <WorkoutThumb
                   title={ex.name}
                   thumbnailUrl={ex.thumbnail_url}
@@ -146,7 +153,8 @@ export default function ExerciseBrowser({ initialFilter, onBack }) {
                   lazy
                 />
                 <p style={{ fontSize: 11, fontWeight: 600, marginTop: 4, lineHeight: 1.2, overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>{ex.name}</p>
-              </div>
+                {ex.variants && <p style={{ fontSize: 10, marginTop: 3, color: 'var(--text-secondary)' }}>{ex.variants.length} variations</p>}
+              </button>
             ))}
           </div>
           {hasMore && (

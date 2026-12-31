@@ -694,6 +694,7 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
               >
                 <ExerciseThumb
                   name={ex.name}
+                  thumbnailUrl={ex.demo_variation ? ex.thumbnail_url : undefined}
                   label={info.label}
                   color={info.color}
                   size={36}

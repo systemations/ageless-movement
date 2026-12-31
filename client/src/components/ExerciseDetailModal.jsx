@@ -1,16 +1,20 @@
 import { useState, useRef, useEffect } from 'react';
 import { getVimeoEmbedUrl } from './VimeoEmbed';
+import WorkoutThumb from './WorkoutThumb';
 
 export default function ExerciseDetailModal({
-  exercise, onClose, onSwap, showDemoStill = false,
+  exercise: entry, onClose, onSwap, showDemoStill = false,
   clientDurationOverride,    // number (secs) | null - session override
   onSetDurationOverride,     // (secs | null) => void - sent to parent
 }) {
-  if (!exercise) return null;
+  if (!entry) return null;
 
   const [isMuted, setIsMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [demoStarted, setDemoStarted] = useState(false);
+  const [variantId, setVariantId] = useState(entry.selected_variant_id);
+  const activeVariant = entry.variants?.find(variant => variant.id === variantId);
+  const exercise = activeVariant ? { ...activeVariant, name: entry.name } : entry;
   const videoContainerRef = useRef(null);
 
   // Hold the page behind still while this is open. Otherwise swipes move the
@@ -27,7 +31,7 @@ export default function ExerciseDetailModal({
   const embedUrl = exercise.demo_video_url
     ? getVimeoEmbedUrl(exercise.demo_video_url, { autoplay: true, loop: true, muted: isMuted })
     : null;
-  const demoStill = showDemoStill && exercise.demo_still_url;
+  const demoStill = (showDemoStill || exercise.demo_variation) && exercise.demo_still_url;
   const showStill = demoStill && !demoStarted;
 
   const bodyParts = exercise.body_part?.split(',').map(p => p.trim()).filter(Boolean) || [];
@@ -163,9 +167,44 @@ export default function ExerciseDetailModal({
             position: 'relative',
           }}>
             <h2 style={{ fontSize: 22, fontWeight: 800, marginBottom: 16 }}>{exercise.name}</h2>
+            {entry.variants ? (
+              <div role="group" aria-label="Exercise variation" style={{
+                display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10,
+                maxWidth: 420, marginBottom: 16,
+              }}>
+                {entry.variants.map(variant => (
+                  <button
+                    type="button"
+                    key={variant.id}
+                    aria-pressed={variant.id === variantId}
+                    onClick={() => { setVariantId(variant.id); setDemoStarted(false); }}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: 8, padding: 6,
+                      border: `1px solid ${variant.id === variantId ? 'var(--accent)' : 'var(--divider)'}`,
+                      borderRadius: 10, background: 'var(--bg-card)', color: 'var(--text-primary)',
+                      fontWeight: 700, fontSize: 13, cursor: 'pointer',
+                    }}
+                  >
+                    {variant.thumbnail_url && (
+                      <span aria-hidden="true" style={{ width: 44, flexShrink: 0 }}>
+                        <WorkoutThumb title={exercise.name} thumbnailUrl={variant.thumbnail_url} aspectRatio="1/1" borderRadius={6} />
+                      </span>
+                    )}
+                    {variant.demo_variation}
+                  </button>
+                ))}
+              </div>
+            ) : exercise.demo_variation && (
+              <p style={{ color: 'var(--accent)', fontSize: 14, fontWeight: 700, marginBottom: 16 }}>{exercise.demo_variation}</p>
+            )}
+            {exercise.demo_setup_only && (
+              <p style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 12 }}>
+                This clip shows the setup without added weight.
+              </p>
+            )}
             {showStill && embedUrl && (
               <button type="button" className="btn-primary" onClick={() => setDemoStarted(true)} style={{ marginBottom: 20 }}>
-                Play demo
+                {exercise.demo_setup_only ? 'Play setup demo' : 'Play demo'}
               </button>
             )}
 

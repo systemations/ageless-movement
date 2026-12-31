@@ -278,7 +278,10 @@ router.get('/exercises', authenticateToken, requireRole('coach'), (req, res) => 
     params.push(...kws.map((k) => `%${k}%`));
   }
   if (exercise_type && exercise_type !== 'all') { where.push('exercise_type = ?'); params.push(exercise_type); }
-  if (search) { where.push('name LIKE ?'); params.push(`%${search}%`); }
+  if (search) {
+    where.push('(name LIKE ? OR body_part LIKE ?)');
+    params.push(`%${search}%`, `%${search}%`);
+  }
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const total = pool.query(`SELECT COUNT(*) AS c FROM exercises ${whereSql}`, params).rows[0].c;
   const exercises = pool.query(

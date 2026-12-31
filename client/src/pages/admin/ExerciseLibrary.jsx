@@ -84,10 +84,19 @@ export default function ExerciseLibrary() {
   const [showAltPanel, setShowAltPanel] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
 
-  useEffect(() => { fetchExercises(); }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchExercises(controller.signal).catch(error => {
+      if (error.name !== 'AbortError') console.error(error);
+    });
+    return () => controller.abort();
+  }, [search, token]);
 
-  const fetchExercises = async () => {
-    const res = await fetch('/api/content/exercises', { headers: { Authorization: `Bearer ${token}` } });
+  const fetchExercises = async (signal) => {
+    const params = new URLSearchParams({ search });
+    const res = await fetch(`/api/content/exercises?${params}`, {
+      signal, headers: { Authorization: `Bearer ${token}` },
+    });
     if (res.ok) { const data = await res.json(); setExercises(data.exercises); }
   };
 

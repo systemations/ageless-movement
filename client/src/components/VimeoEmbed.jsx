@@ -15,7 +15,8 @@ export function getVideoEmbedUrl(url, options = {}) {
   const match = cleaned.match(/vimeo\.com\/(\d+)(?:\/([a-f0-9]+))?/);
   if (!match) return null;
   const videoId = match[1];
-  const hash = match[2];
+  const hash = match[2] || cleaned.match(/[?&]h=([a-f0-9]+)/)?.[1];
+  const segment = cleaned.match(/#(t=\d+s&end=\d+s)$/)?.[1];
 
   const {
     autoplay = false,
@@ -27,11 +28,11 @@ export function getVideoEmbedUrl(url, options = {}) {
   const params = new URLSearchParams();
   if (hash) params.set('h', hash);
   if (autoplay) params.set('autoplay', '1');
-  if (loop) params.set('loop', '1');
+  if (loop && !segment) params.set('loop', '1');
   if (muted) params.set('muted', '1');
   if (background) params.set('background', '1');
 
-  return `https://player.vimeo.com/video/${videoId}?${params.toString()}`;
+  return `https://player.vimeo.com/video/${videoId}?${params.toString()}${segment ? `#${segment}` : ''}`;
 }
 
 // Alias for backward compatibility

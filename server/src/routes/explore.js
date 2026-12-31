@@ -3,6 +3,9 @@ import pool from '../db/pool.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { enforceTier, clientTierLevel } from '../middleware/tier.js';
 import { excludeHiddenDrafts } from '../lib/member-catalog.js';
+import {
+  attachExerciseFamilyDemos, exerciseLibrarySearch, groupExerciseResults, loadExerciseFamilies,
+} from '../lib/exercise-families.js';
 
 const router = Router();
 
@@ -297,9 +300,9 @@ router.get('/search', authenticateToken, (req, res) => {
               stills.wide_url AS demo_still_url, body_part, equipment, demo_video_url, description
         FROM exercises
         LEFT JOIN exercise_demo_stills AS stills ON stills.exercise_id = exercises.id AND stills.source_url = exercises.demo_video_url
-        WHERE demo_video_url IS NOT NULL AND length(demo_video_url) > 0 AND status='published' AND name LIKE ?
-        ORDER BY name LIMIT 10`,
-      [like],
+        WHERE demo_video_url IS NOT NULL AND length(demo_video_url) > 0 AND status='published' AND (name LIKE ? OR name LIKE ?)
+        ORDER BY name`,
+      [like, `%${exerciseLibrarySearch(q)}%`],
     ).rows;
     // Match title OR category so a client searching "smoothies", "salads",
     // "breakfast" etc gets the whole category, not just recipes named after it.
@@ -307,7 +310,10 @@ router.get('/search', authenticateToken, (req, res) => {
       "SELECT id, title, category, thumbnail_url FROM recipes WHERE title LIKE ? OR category LIKE ? ORDER BY title LIMIT 12",
       [like, like],
     ).rows;
-    res.json({ workouts, programs, courses, exercises, recipes });
+    res.json({
+      workouts, programs, courses, recipes,
+      exercises: groupExerciseResults(exercises, loadExerciseFamilies(), q).slice(0, 10),
+    });
   } catch (err) {
     console.error('Explore search error:', err);
     res.status(500).json({ error: 'Server error' });
@@ -614,6 +620,7 @@ router.get('/workouts/:id', authenticateToken, async (req, res) => {
       [req.user.id, req.params.id]
     ).rows.length > 0;
 
+    const families = loadExerciseFamilies();
     if (override) {
       let exOverride = null;
       let metaOverride = null;
@@ -622,7 +629,7 @@ router.get('/workouts/:id', authenticateToken, async (req, res) => {
       if (Array.isArray(exOverride)) {
         return res.json({
           workout: { ...workout.rows[0], ...(metaOverride || {}) },
-          exercises: attachLastLogged(req.user.id, exOverride),
+          exercises: attachLastLogged(req.user.id, attachExerciseFamilyDemos(exOverride, families)),
           completed_today: completedToday,
           personalised: {
             is_override: true,
@@ -635,7 +642,7 @@ router.get('/workouts/:id', authenticateToken, async (req, res) => {
 
     res.json({
       workout: workout.rows[0],
-      exercises: attachLastLogged(req.user.id, exercisesWithAlts),
+      exercises: attachLastLogged(req.user.id, attachExerciseFamilyDemos(exercisesWithAlts, families)),
       completed_today: completedToday,
     });
   } catch (err) {
@@ -800,7 +807,8 @@ router.get('/progress/exercises/:exerciseId', authenticateToken, (req, res) => {
 // Browse all exercises with search + filter
 router.get('/exercises', authenticateToken, (req, res) => {
   try {
-    const { search, body_part, equipment, type, tag, limit } = req.query;
+    const { search, body_part, equipment, type, tag, limit, view } = req.query;
+    const isLibrary = view === 'library';
     // exercise_type + tags are now in the SELECT so callers (BuildWorkout
     // picker) can sort/group client-side - e.g. recommend tag=warm up at
     // the top of a Warmup block, then fall back to type=Mobility if the
@@ -815,8 +823,13 @@ router.get('/exercises', authenticateToken, (req, res) => {
     const params = [];
 
     if (search) {
-      sql += ' AND name LIKE ?';
-      params.push(`%${search}%`);
+      if (isLibrary) {
+        sql += ' AND (name LIKE ? OR name LIKE ?)';
+        params.push(`%${search}%`, `%${exerciseLibrarySearch(search)}%`);
+      } else {
+        sql += ' AND name LIKE ?';
+        params.push(`%${search}%`);
+      }
     }
     if (body_part) {
       sql += ' AND body_part LIKE ?';
@@ -840,12 +853,11 @@ router.get('/exercises', authenticateToken, (req, res) => {
     }
 
     sql += ' ORDER BY name';
-    if (limit) {
-      const n = Math.min(Math.max(parseInt(limit, 10) || 0, 0), 100);
-      if (n > 0) sql += ` LIMIT ${n}`;
-    }
-    const result = pool.query(sql, params);
-    res.json({ exercises: result.rows });
+    const n = Math.min(Math.max(parseInt(limit, 10) || 0, 0), 100);
+    if (!isLibrary && n > 0) sql += ` LIMIT ${n}`;
+    const { rows } = pool.query(sql, params);
+    const exercises = isLibrary ? groupExerciseResults(rows, loadExerciseFamilies(), search) : rows;
+    res.json({ exercises: n > 0 && isLibrary ? exercises.slice(0, n) : exercises });
   } catch (err) {
     console.error('Exercise browse error:', err);
     res.status(500).json({ error: 'Server error' });

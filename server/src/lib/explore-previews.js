@@ -20,13 +20,13 @@ export const EXPLORE_PREVIEWS = new Map([
   [1200, ['957984260', 199]],
 ]);
 
-export function exploreWorkoutPreview(workout) {
-  const cue = EXPLORE_PREVIEWS.get(workout.item_id);
+export function workoutPreviewStart(workout) {
+  const cue = EXPLORE_PREVIEWS.get(workout.id);
   if (!cue || workout.workout_type !== 'follow_along' || !workout.video_url) return null;
 
   const [video, startSeconds] = cue;
   const matches = video instanceof RegExp
     ? video.test(workout.video_url)
     : workout.video_url === `https://vimeo.com/${video}`;
-  return matches ? { video_url: workout.video_url, start_seconds: startSeconds } : null;
+  return matches ? startSeconds : null;
 }

@@ -1,21 +1,3 @@
-.workout-preview-button {
-  position: absolute;
-  bottom: 6px;
-  left: 6px;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 36px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: 8px;
-  background: rgba(0, 0, 0, 0.8);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
 .workout-preview-dialog {
   width: min(540px, calc(100% - 32px));
   max-height: calc(100% - 32px);
@@ -104,7 +86,7 @@
   justify-content: flex-end;
 }
 
-.workout-preview-actions button:last-child {
+.workout-preview-actions .workout-preview-start {
   background: var(--accent-mint);
   color: #061610;
 }

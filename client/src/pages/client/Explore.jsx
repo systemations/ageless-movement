@@ -8,13 +8,17 @@ import ProgramDetail from './ProgramDetail';
 import WorkoutOverview from './WorkoutOverview';
 import RecipeBrowser from './RecipeBrowser';
 import WorkoutThumb, { MiniThumb } from '../../components/WorkoutThumb';
-import WorkoutPreview, { WorkoutPreviewButton } from '../../components/WorkoutPreview';
 import ExerciseDetailModal from '../../components/ExerciseDetailModal';
 import ExerciseBrowser from './ExerciseBrowser';
 import ChallengeDetail from './ChallengeDetail';
 import MealPlanView from './MealPlanView';
 import PlansModal from '../../components/PlansModal';
 import { cachedGet, invalidate } from '../../lib/apiCache';
+
+const workoutTitleStyle = {
+  display: 'block', padding: 0, marginBottom: 2, background: 'none',
+  textAlign: 'left', fontSize: 13, fontWeight: 600, lineHeight: 1.3, outline: 'revert',
+};
 
 // Opaque gradient veil + lock silhouette over a locked thumbnail. The
 // gradient darkens toward the bottom so any title baked into the image stays
@@ -57,7 +61,6 @@ export default function Explore() {
   const [selectedCourse, setSelectedCourse] = useState(null);
   const [selectedProgram, setSelectedProgram] = useState(null);
   const [selectedWorkout, setSelectedWorkout] = useState(null);
-  const [previewWorkout, setPreviewWorkout] = useState(null);
   const [selectedChallenge, setSelectedChallenge] = useState(null);
   const [selectedRecipeId, setSelectedRecipeId] = useState(null);
   const [selectedMealPlanId, setSelectedMealPlanId] = useState(null);
@@ -226,17 +229,6 @@ export default function Explore() {
   if (exerciseBrowserSection) {
     return <ExerciseBrowser initialFilter={exerciseBrowserSection} onBack={() => setExerciseBrowserSection(null)} />;
   }
-  const workoutPreview = previewWorkout && (
-    <WorkoutPreview
-      item={previewWorkout}
-      onClose={() => setPreviewWorkout(null)}
-      onOpenWorkout={id => {
-        setPreviewWorkout(null);
-        setSeeAllSection(null);
-        setSelectedWorkout(id);
-      }}
-    />
-  );
   if (seeAllSection) {
     return (
       <>
@@ -250,9 +242,7 @@ export default function Explore() {
           mealEnrollingId={mealEnrolling}
           mealToast={mealToast}
           onLocked={openTiersModal}
-          onPreview={setPreviewWorkout}
         />
-        {workoutPreview}
         <PlansModal
           open={!!tiersModal}
           onClose={() => setTiersModal(null)}
@@ -658,7 +648,6 @@ export default function Explore() {
                             borderRadius={12}
                             titleFontSize={13}
                           />
-                          <WorkoutPreviewButton item={item} onPreview={setPreviewWorkout} />
                           {!item.item_locked && (
                             <div style={{ position: 'absolute', top: 4, right: 4 }}>
                               <FavButton itemType="workout" itemId={item.item_id} itemTitle={item.title} itemMeta={`${item.duration || ''} · ${item.body_parts || ''}`} />
@@ -666,7 +655,7 @@ export default function Explore() {
                           )}
                           {item.item_locked && <LockOverlay tierName={item.tier_name} compact />}
                         </div>
-                        <p style={{ fontSize: 13, fontWeight: 600, marginBottom: 2, lineHeight: 1.3 }}>{item.title}</p>
+                        <button type="button" style={workoutTitleStyle}>{item.title}</button>
                         <p style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{item.duration ? `${item.duration} mins` : ''} · {item.body_parts || ''}</p>
                       </div>
                     ))}
@@ -947,7 +936,6 @@ export default function Explore() {
 
     {/* Pricing modal - mirrors the first-login plan screen, opens when
         tapping a locked Explore item. */}
-    {workoutPreview}
     <PlansModal
       open={!!tiersModal}
       onClose={() => setTiersModal(null)}
@@ -1021,7 +1009,7 @@ function SearchResults({ results, onOpen }) {
 // title / "See all" link. Renders every item in the group as a wrapping
 // grid (vs the inline horizontal carousel). Reuses WorkoutThumb + the same
 // tap-through targets (program detail / workout overview).
-function SeeAllGrid({ section, onBack, onOpenProgram, onOpenWorkout, onOpenMealPlan, onEnrollMealPlan, mealEnrollingId, mealToast, onLocked, onPreview }) {
+function SeeAllGrid({ section, onBack, onOpenProgram, onOpenWorkout, onOpenMealPlan, onEnrollMealPlan, mealEnrollingId, mealToast, onLocked }) {
   // Section can be a workout-side carousel (programs/workouts) or a nutrition
   // carousel (meal schedules / recipe picks). Tap target + sub-text vary by
   // type; the grid layout itself stays consistent.
@@ -1076,7 +1064,6 @@ function SeeAllGrid({ section, onBack, onOpenProgram, onOpenWorkout, onOpenMealP
                 borderRadius={12}
                 titleFontSize={14}
               />
-              <WorkoutPreviewButton item={item} onPreview={onPreview} />
               {(item.item_locked || item.locked) && <LockOverlay tierName={item.tier_name} compact />}
               {isRecipe && (
                 <div onClick={e => e.stopPropagation()} style={{ position: 'absolute', top: 6, right: 6 }}>
@@ -1101,7 +1088,11 @@ function SeeAllGrid({ section, onBack, onOpenProgram, onOpenWorkout, onOpenMealP
                 >{mealEnrollingId === item.id ? '...' : '+ My plan'}</button>
               )}
             </div>
-            <p style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.3, marginBottom: 2 }}>{item.title}</p>
+            {type === 'workout' ? (
+              <button type="button" style={workoutTitleStyle}>{item.title}</button>
+            ) : (
+              <p style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.3, marginBottom: 2 }}>{item.title}</p>
+            )}
             <p style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{subText(item)}</p>
           </div>
         ))}

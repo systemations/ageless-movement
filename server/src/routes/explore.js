@@ -2,7 +2,7 @@ import { Router } from 'express';
 import pool from '../db/pool.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { enforceTier, clientTierLevel } from '../middleware/tier.js';
-import { exploreWorkoutPreview } from '../lib/explore-previews.js';
+import { workoutPreviewStart } from '../lib/explore-previews.js';
 import { excludeHiddenDrafts } from '../lib/member-catalog.js';
 
 const router = Router();
@@ -156,7 +156,6 @@ router.get('/content', authenticateToken, async (req, res) => {
             WHEN esi.item_type = 'workout' THEN (SELECT workout_type FROM workouts WHERE id = esi.item_id)
             ELSE NULL
           END as workout_type,
-          workout.video_url,
           workout.program_id AS workout_program_id,
           workout.owner_user_id AS workout_owner_id,
           workout.is_free_preview,
@@ -186,7 +185,7 @@ router.get('/content', authenticateToken, async (req, res) => {
 
       // Post-enrich recipe + meal_plan items (not handled by the giant CASE above)
       const enrichedItems = items.rows.map(({
-        video_url, workout_program_id, workout_owner_id, is_free_preview, week_number, day_number,
+        workout_program_id, workout_owner_id, is_free_preview, week_number, day_number,
         workout_tier_name, workout_tier_level, workout_enrolled, ...item
       }) => {
         if (item.item_type === 'workout') {
@@ -196,8 +195,7 @@ router.get('/content', authenticateToken, async (req, res) => {
               : clientLevel < (workout_tier_level || 0));
 
           if (workoutLocked) return { ...item, tier_level: workout_tier_level, tier_name: workout_tier_name };
-          const preview = locked ? null : exploreWorkoutPreview({ ...item, video_url });
-          return preview ? { ...item, preview } : item;
+          return item;
         }
         if (item.item_type === 'recipe') {
           const r = pool.query('SELECT title, description, thumbnail_url, calories, protein, fat, carbs, category FROM recipes WHERE id = ?', [item.item_id]).rows[0];
@@ -618,8 +616,10 @@ router.get('/workouts/:id', authenticateToken, async (req, res) => {
       try { exOverride = JSON.parse(override.exercises_json); } catch { /* fall through to template */ }
       try { metaOverride = override.meta_json ? JSON.parse(override.meta_json) : null; } catch { /* noop */ }
       if (Array.isArray(exOverride)) {
+        const effectiveWorkout = { ...workout.rows[0], ...(metaOverride || {}) };
         return res.json({
-          workout: { ...workout.rows[0], ...(metaOverride || {}) },
+          workout: effectiveWorkout,
+          preview_start_seconds: workoutPreviewStart(effectiveWorkout),
           exercises: attachLastLogged(req.user.id, exOverride),
           completed_today: completedToday,
           personalised: {
@@ -633,6 +633,7 @@ router.get('/workouts/:id', authenticateToken, async (req, res) => {
 
     res.json({
       workout: workout.rows[0],
+      preview_start_seconds: workoutPreviewStart(workout.rows[0]),
       exercises: attachLastLogged(req.user.id, exercisesWithAlts),
       completed_today: completedToday,
     });

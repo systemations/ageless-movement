@@ -5,36 +5,14 @@ import './WorkoutPreview.css';
 const VIMEO_ORIGIN = 'https://player.vimeo.com';
 const PREVIEW_SECONDS = 6;
 
-export function WorkoutPreviewButton({ item, onPreview }) {
-  if (!item.preview || item.locked || item.item_locked) return null;
-
-  return (
-    <button
-      type="button"
-      className="workout-preview-button"
-      aria-label={`Preview ${item.title}`}
-      onClick={event => {
-        event.stopPropagation();
-        onPreview(item);
-      }}
-    >
-      <svg aria-hidden="true" width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
-        <path d="M4 2.5v11l9-5.5z" />
-      </svg>
-      Preview
-    </button>
-  );
-}
-
-export default function WorkoutPreview({ item, onClose, onOpenWorkout }) {
+export default function WorkoutPreview({ workout, startSeconds: start, onClose, onStart }) {
   const dialogRef = useRef(null);
   const playerRef = useRef(null);
   const closeRef = useRef(null);
   const [status, setStatus] = useState('loading');
   const [attempt, setAttempt] = useState(0);
-  const start = item.preview.start_seconds;
   const end = start + PREVIEW_SECONDS;
-  const url = new URL(getVideoEmbedUrl(item.preview.video_url, { autoplay: true, muted: true, loop: false }));
+  const url = new URL(getVideoEmbedUrl(workout.video_url, { autoplay: true, muted: true, loop: false }));
   url.searchParams.set('controls', '0');
   url.searchParams.set('dnt', '1');
   url.hash = `t=${start}s&end=${end}s`;
@@ -88,7 +66,7 @@ export default function WorkoutPreview({ item, onClose, onOpenWorkout }) {
   return (
     <dialog
       ref={dialogRef}
-      aria-label={`Preview ${item.title}`}
+      aria-label={`Preview ${workout.title}`}
       className="workout-preview-dialog"
       onCancel={event => {
         event.preventDefault();
@@ -100,18 +78,18 @@ export default function WorkoutPreview({ item, onClose, onOpenWorkout }) {
     >
       <div>
         <div className="workout-preview-heading">
-          <h2>{item.title}</h2>
+          <h2>{workout.title}</h2>
           <button ref={closeRef} type="button" aria-label="Close preview" onClick={onClose}>×</button>
         </div>
         <div className="workout-preview-media">
-          {item.image_url && <img src={item.image_url} alt="" />}
+          {workout.image_url && <img src={workout.image_url} alt="" />}
           {showPlayer && (
             <iframe
               key={attempt}
               ref={playerRef}
               src={url.href}
               allow="autoplay"
-              title={`Muted clip from ${item.title}`}
+              title={`Muted clip from ${workout.title}`}
               tabIndex={-1}
               style={{ opacity: status === 'playing' ? 1 : 0 }}
             />
@@ -128,7 +106,7 @@ export default function WorkoutPreview({ item, onClose, onOpenWorkout }) {
               {status === 'finished' ? 'Replay clip' : 'Retry preview'}
             </button>
           )}
-          <button type="button" onClick={() => onOpenWorkout(item.item_id)}>Open workout</button>
+          {onStart && <button type="button" className="workout-preview-start" onClick={onStart}>Start workout</button>}
         </div>
       </div>
     </dialog>

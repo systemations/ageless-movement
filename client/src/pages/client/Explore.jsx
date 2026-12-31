@@ -1088,7 +1088,7 @@ function SeeAllGrid({ section, onBack, onOpenProgram, onOpenWorkout, onOpenMealP
                 >{mealEnrollingId === item.id ? '...' : '+ My plan'}</button>
               )}
             </div>
-            {type === 'workout' ? (
+            {item.item_type === 'workout' ? (
               <button type="button" style={workoutTitleStyle}>{item.title}</button>
             ) : (
               <p style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.3, marginBottom: 2 }}>{item.title}</p>

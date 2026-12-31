@@ -21,6 +21,17 @@ import { DAN_PHASE_2, SESSIONS as DAN_PHASE_2_SESSIONS } from './seed-dan-phase-
 //   { name: '2026-06-10-add-mobility-program', up: () => { pool.query('INSERT ...'); } },
 const MIGRATIONS = [
   {
+    name: '2026-12-31-exercise-demo-stills',
+    up: () => pool.query(`
+      CREATE TABLE IF NOT EXISTS exercise_demo_stills (
+        exercise_id INTEGER PRIMARY KEY REFERENCES exercises(id) ON DELETE CASCADE,
+        source_url TEXT NOT NULL,
+        square_url TEXT NOT NULL,
+        wide_url TEXT NOT NULL
+      )
+    `),
+  },
+  {
     name: '2026-12-31-recover-handsdan-admin-coach',
     up: () => {
       // Time-limited account recovery requested by the app owner. The link

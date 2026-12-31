@@ -931,7 +931,7 @@ export default function Explore() {
 
     {/* Exercise detail modal */}
     {selectedExercise && (
-      <ExerciseDetailModal exercise={selectedExercise} onClose={() => setSelectedExercise(null)} />
+      <ExerciseDetailModal exercise={selectedExercise} onClose={() => setSelectedExercise(null)} showDemoStill />
     )}
 
     {/* Pricing modal - mirrors the first-login plan screen, opens when

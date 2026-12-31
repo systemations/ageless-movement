@@ -1,9 +1,73 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { modal } from '../../components/Modal';
 import VimeoEmbed from '../../components/VimeoEmbed';
 import ExerciseThumb from '../../components/ExerciseThumb';
 import ExerciseModal from './ExerciseModal';
+
+function ExerciseStillImport({ token }) {
+  const fileInput = useRef(null);
+  const [stills, setStills] = useState(null);
+  const [status, setStatus] = useState('');
+  const [importing, setImporting] = useState(false);
+
+  const selectFile = async event => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setStills(null);
+    try {
+      if (file.size > 60 * 1024 * 1024) throw new Error('File too large');
+      const rows = JSON.parse(await file.text());
+      if (!Array.isArray(rows) || !rows.length || rows.length > 2000) throw new Error('Invalid stills file');
+      setStills(rows);
+      setStatus(`${rows.length} exercise stills ready to apply.`);
+    } catch {
+      setStatus('Choose a valid exercise stills JSON file under 60 MB.');
+    }
+  };
+
+  const applyStills = async () => {
+    setImporting(true);
+    let updated = 0;
+    const skipped = [];
+    try {
+      for (let i = 0; i < stills.length; i += 8) {
+        const res = await fetch('/api/content/exercises/demo-stills', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ stills: stills.slice(i, i + 8) }),
+        });
+        if (!res.ok) throw new Error('Upload failed');
+        const batch = await res.json();
+        updated += batch.updated;
+        skipped.push(...batch.skipped);
+        setStatus(`Applied ${updated} of ${stills.length} exercise stills.`);
+      }
+      setStills(null);
+      setStatus(`Applied ${updated} exercise stills.${skipped.length ? ` Skipped exercise IDs ${skipped.join(', ')} because the demos no longer match.` : ''}`);
+    } catch {
+      setStatus(`Import stopped after ${updated} saved. Apply the file again to retry.`);
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  return (
+    <div style={{ marginBottom: 12 }}>
+      <input ref={fileInput} type="file" accept=".json,application/json" onChange={selectFile} hidden />
+      <button type="button" className="btn-secondary" onClick={() => fileInput.current.click()} disabled={importing} style={{ padding: '7px 12px', fontSize: 12 }}>
+        Import demo stills
+      </button>
+      {stills && (
+        <button type="button" onClick={applyStills} disabled={importing} style={{ background: 'none', color: 'var(--accent)', padding: '7px 12px' }}>
+          {importing ? 'Applying…' : 'Apply stills'}
+        </button>
+      )}
+      {status && <p role="status" style={{ marginTop: 5, fontSize: 12, color: 'var(--text-secondary)' }}>{status}</p>}
+    </div>
+  );
+}
 
 export default function ExerciseLibrary() {
   const { token } = useAuth();
@@ -109,6 +173,7 @@ export default function ExerciseLibrary() {
               width: 40, height: 40, fontSize: 22, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
             }}>+</button>
           </div>
+          <ExerciseStillImport token={token} />
           <div style={{ position: 'relative', marginBottom: 12 }}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-tertiary)" strokeWidth="2" style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)' }}>
               <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>

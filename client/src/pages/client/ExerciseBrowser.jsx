@@ -168,7 +168,7 @@ export default function ExerciseBrowser({ initialFilter, onBack }) {
 
       {/* Exercise detail modal */}
       {selectedExercise && (
-        <ExerciseDetailModal exercise={selectedExercise} onClose={() => setSelectedExercise(null)} />
+        <ExerciseDetailModal exercise={selectedExercise} onClose={() => setSelectedExercise(null)} showDemoStill />
       )}
     </div>
   );

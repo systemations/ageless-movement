@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { getVimeoEmbedUrl } from './VimeoEmbed';
 
 export default function ExerciseDetailModal({
-  exercise, onClose, onSwap,
+  exercise, onClose, onSwap, showDemoStill = false,
   clientDurationOverride,    // number (secs) | null - session override
   onSetDurationOverride,     // (secs | null) => void - sent to parent
 }) {
@@ -10,6 +10,7 @@ export default function ExerciseDetailModal({
 
   const [isMuted, setIsMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [demoStarted, setDemoStarted] = useState(false);
   const videoContainerRef = useRef(null);
 
   // Hold the page behind still while this is open. Otherwise swipes move the
@@ -26,6 +27,8 @@ export default function ExerciseDetailModal({
   const embedUrl = exercise.demo_video_url
     ? getVimeoEmbedUrl(exercise.demo_video_url, { autoplay: true, loop: true, muted: isMuted })
     : null;
+  const demoStill = showDemoStill && exercise.demo_still_url;
+  const showStill = demoStill && !demoStarted;
 
   const bodyParts = exercise.body_part?.split(',').map(p => p.trim()).filter(Boolean) || [];
 
@@ -74,12 +77,20 @@ export default function ExerciseDetailModal({
         <div
           ref={videoContainerRef}
           style={{
-            flex: isFullscreen ? '1' : '0 0 280px',
+            flex: isFullscreen ? '1' : demoStill ? '0 0 auto' : '0 0 280px',
+            ...(demoStill && !isFullscreen ? { aspectRatio: '16 / 9', maxHeight: 'min(48dvh, 420px)' } : {}),
             background: '#000', position: 'relative',
             display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
           }}
         >
-          {embedUrl ? (
+          {showStill ? (
+            <img
+              src={demoStill}
+              alt={exercise.name}
+              onError={() => setDemoStarted(true)}
+              style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain' }}
+            />
+          ) : embedUrl ? (
             <iframe
               key={`${exercise.exercise_id || exercise.id}-${isMuted}`}
               src={embedUrl}
@@ -118,7 +129,7 @@ export default function ExerciseDetailModal({
             position: 'absolute', bottom: 8, right: 8, display: 'flex', gap: 8, zIndex: 2,
           }}>
             {/* Fullscreen toggle */}
-            {embedUrl && (
+            {embedUrl && !showStill && (
               <button onClick={handleFullscreen} style={{
                 width: 36, height: 36, borderRadius: '50%',
                 background: 'rgba(0,0,0,0.6)', border: 'none',
@@ -151,6 +162,11 @@ export default function ExerciseDetailModal({
             position: 'relative',
           }}>
             <h2 style={{ fontSize: 22, fontWeight: 800, marginBottom: 16 }}>{exercise.name}</h2>
+            {showStill && embedUrl && (
+              <button type="button" className="btn-primary" onClick={() => setDemoStarted(true)} style={{ marginBottom: 20 }}>
+                Play demo
+              </button>
+            )}
 
             {/* Meta info */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 20 }}>

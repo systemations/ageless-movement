@@ -293,7 +293,12 @@ router.get('/search', authenticateToken, (req, res) => {
       [like],
     ).rows;
     const exercises = pool.query(
-      "SELECT id, name, thumbnail_url, body_part, equipment, demo_video_url, description FROM exercises WHERE demo_video_url IS NOT NULL AND length(demo_video_url) > 0 AND status='published' AND name LIKE ? ORDER BY name LIMIT 10",
+      `SELECT id, name, COALESCE(stills.square_url, thumbnail_url) AS thumbnail_url,
+              stills.wide_url AS demo_still_url, body_part, equipment, demo_video_url, description
+        FROM exercises
+        LEFT JOIN exercise_demo_stills AS stills ON stills.exercise_id = exercises.id AND stills.source_url = exercises.demo_video_url
+        WHERE demo_video_url IS NOT NULL AND length(demo_video_url) > 0 AND status='published' AND name LIKE ?
+        ORDER BY name LIMIT 10`,
       [like],
     ).rows;
     // Match title OR category so a client searching "smoothies", "salads",
@@ -802,7 +807,11 @@ router.get('/exercises', authenticateToken, (req, res) => {
     // coach hasn't tagged enough exercises yet.
     // status='published' hides draft exercises from the client library + the
     // BuildWorkout picker (both consume this endpoint). See Draft/Publish.
-    let sql = "SELECT id, name, thumbnail_url, body_part, equipment, exercise_type, tags, demo_video_url, description FROM exercises WHERE demo_video_url IS NOT NULL AND length(demo_video_url) > 0 AND status='published'";
+    let sql = `SELECT id, name, COALESCE(stills.square_url, thumbnail_url) AS thumbnail_url,
+        stills.wide_url AS demo_still_url, body_part, equipment, exercise_type, tags, demo_video_url, description
+      FROM exercises
+      LEFT JOIN exercise_demo_stills AS stills ON stills.exercise_id = exercises.id AND stills.source_url = exercises.demo_video_url
+      WHERE demo_video_url IS NOT NULL AND length(demo_video_url) > 0 AND status='published'`;
     const params = [];
 
     if (search) {

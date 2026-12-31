@@ -4,6 +4,7 @@ import { authenticateToken, requireRole, requireCoachOwnsClient } from '../middl
 import { enforceTier } from '../middleware/tier.js';
 import { fetchVimeoThumbnail } from '../lib/vimeoOembed.js';
 import { importBlock } from '../lib/block-import.js';
+import { importExerciseDemoStills } from '../lib/exercise-demo-stills.js';
 
 const router = Router();
 
@@ -288,6 +289,11 @@ router.get('/exercises', authenticateToken, requireRole('coach'), (req, res) => 
     "SELECT DISTINCT exercise_type FROM exercises WHERE exercise_type IS NOT NULL AND exercise_type != '' ORDER BY exercise_type",
   ).rows.map((r) => r.exercise_type);
   res.json({ exercises, total, types, bodyPartGroups: Object.keys(BODY_PART_GROUPS) });
+});
+
+router.post('/exercises/demo-stills', authenticateToken, requireRole('coach'), (req, res) => {
+  const result = importExerciseDemoStills(req.body.stills, req.user.id);
+  res.status(result.error ? 400 : 200).json(result);
 });
 
 router.post('/exercises', authenticateToken, requireRole('coach'), (req, res) => {

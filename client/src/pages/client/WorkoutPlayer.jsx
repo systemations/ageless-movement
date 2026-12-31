@@ -6,7 +6,7 @@ import ExerciseThumb, { getExerciseLabel } from '../../components/ExerciseThumb'
 import { modal } from '../../components/Modal';
 import { invalidateTodayCache } from '../../components/EnhancedToday';
 import { invalidate } from '../../lib/apiCache';
-import { formatTargetWeight, formatLastLogged, prefillWeight } from '../../lib/prescribedWeight';
+import { formatTargetWeight, formatLastLogged, prefillWeight, formatEffort } from '../../lib/prescribedWeight';
 
 // Block colour palette must match WorkoutBuilder admin and WorkoutOverview
 const BLOCK_COLORS = {
@@ -653,6 +653,11 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
               {formatExValue(currentEx)}
             </p>
           )}
+          {formatEffort(currentEx) && (
+            <p style={{ fontSize: 13, marginTop: 4, color: 'var(--text-secondary)' }}>
+              Effort: {formatEffort(currentEx)}
+            </p>
+          )}
           {(formatTargetWeight(currentEx) || formatLastLogged(currentEx)) && (
             <p style={{ fontSize: 13, marginTop: 4 }}>
               {formatTargetWeight(currentEx) && (
@@ -936,6 +941,9 @@ function LogExerciseModal({ exercise, onSave, onClose, existing }) {
         <div className="card-sm" style={{ marginBottom: 16 }}>
           <p style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Exercise</p>
           <p style={{ fontSize: 15, fontWeight: 600 }}>{exercise.name}</p>
+          {formatEffort(exercise) && (
+            <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>Effort: {formatEffort(exercise)}</p>
+          )}
           {(formatTargetWeight(exercise) || formatLastLogged(exercise)) && (
             <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
               {[formatTargetWeight(exercise) && `Target ${formatTargetWeight(exercise)}`, formatLastLogged(exercise) && `Last ${formatLastLogged(exercise)}`].filter(Boolean).join(' · ')}

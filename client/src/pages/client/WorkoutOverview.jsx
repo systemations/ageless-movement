@@ -6,7 +6,7 @@ import ExerciseDetailModal from '../../components/ExerciseDetailModal';
 import ExerciseThumb, { getExerciseLabel } from '../../components/ExerciseThumb';
 import FavButton from '../../components/FavButton';
 import WorkoutThumb from '../../components/WorkoutThumb';
-import { formatTargetWeight, formatLastLogged } from '../../lib/prescribedWeight';
+import { formatTargetWeight, formatLastLogged, formatEffort } from '../../lib/prescribedWeight';
 
 const BLOCK_COLORS = {
   standard: '#FF8C00',
@@ -477,6 +477,11 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
                     {(ex.tempo || ex.modality) && (
                       <p style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 2 }}>
                         {[ex.tempo, ex.modality].filter(Boolean).join(' - ')}
+                      </p>
+                    )}
+                    {formatEffort(ex) && (
+                      <p style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
+                        Effort: {formatEffort(ex)}
                       </p>
                     )}
                     {(formatTargetWeight(ex) || formatLastLogged(ex)) && (

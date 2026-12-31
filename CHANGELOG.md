@@ -24,6 +24,9 @@ Status legend (shared with SECURITY.md): ✅ Done · 🟡 In progress · ⬜ Ope
   Workout Planner built each day's date with `toISOString()`, which is UTC. East of Greenwich
   (before 11:00 in Sydney) every tile loaded the day before it. They now use the local calendar
   date (`client/src/lib/weekDates.js`).
+- `[Feature]` **Clients see the effort the coach set.** When an exercise has reps in reserve or
+  RPE (coach workout builder, Advanced Settings, or `rir` / `rpe` in a block file), the workout
+  overview, the player and the log sheet show a line such as "Effort: 2 reps in reserve · RPE 8".
 - `[Feature]` **Look at other weeks.** The Home week strip and the Workout Planner have previous
   and next week arrows and a "Back to this week" link, so a client can see a block before it
   starts.

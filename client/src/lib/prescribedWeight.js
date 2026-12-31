@@ -45,3 +45,15 @@ export function prefillWeight(ex, setIndex) {
   }
   return 0;
 }
+
+// The effort the coach asked for, from reps in reserve (RIR) and RPE:
+// "2 reps in reserve", "RPE 8", or both joined with " · ". '' when neither is set.
+export function formatEffort(ex) {
+  const num = (v) => (v == null || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
+  const rir = num(ex?.rir);
+  const rpe = num(ex?.rpe);
+  const parts = [];
+  if (rir != null && rir >= 0) parts.push(`${rir} ${rir === 1 ? 'rep' : 'reps'} in reserve`);
+  if (rpe != null && rpe > 0) parts.push(`RPE ${rpe}`);
+  return parts.join(' · ');
+}

@@ -5,6 +5,14 @@ import { authenticateToken, requireRole } from '../middleware/auth.js';
 import { parsePushSubscription, pushIdentity, queueTestPush, testPushResults } from '../lib/webPush.js';
 
 const router = Router();
+
+function appOrigin(req) {
+  try {
+    return new URL(`${req.protocol}://${req.get('host')}`).origin;
+  } catch {
+    return null;
+  }
+}
 router.use(authenticateToken, requireRole('client'), (req, res, next) => {
   if (!req.user.sid) {
     return res.status(409).json({ error: 'Sign in again to enable phone notifications.' });
@@ -28,10 +36,11 @@ router.put('/subscription', (req, res) => {
       DELETE FROM web_push_subscriptions WHERE endpoint = ? AND (user_id <> ? OR session_id <> ?)
     `, [subscription.endpoint, id, sid]);
     pool.query(`
-      INSERT INTO web_push_subscriptions (user_id, session_id, endpoint, p256dh, auth)
-      VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth
-    `, [id, sid, subscription.endpoint, subscription.p256dh, subscription.auth]);
+      INSERT INTO web_push_subscriptions (user_id, session_id, endpoint, p256dh, auth, app_origin)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth,
+        app_origin = excluded.app_origin
+    `, [id, sid, subscription.endpoint, subscription.p256dh, subscription.auth, appOrigin(req)]);
 
     const timezone = req.body?.timezone;
     if (typeof timezone === 'string' && timezone && timezone.length <= 64) {
@@ -65,6 +74,7 @@ router.post('/test', testLimiter, (req, res) => {
     SELECT id FROM web_push_subscriptions WHERE user_id = ? AND session_id = ? AND endpoint = ?
   `, [req.user.id, req.user.sid, typeof req.body?.endpoint === 'string' ? req.body.endpoint : '']).rows[0];
   if (!subscription) return res.status(409).json({ error: 'Turn on phone notifications on this device first.' });
+  pool.query('UPDATE web_push_subscriptions SET app_origin = ? WHERE id = ?', [appOrigin(req), subscription.id]);
   const testId = queueTestPush(subscription.id, req.user.sid);
   res.status(202).json({ queued: true, testId });
 });

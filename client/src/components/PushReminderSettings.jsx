@@ -61,9 +61,11 @@ export default function PushReminderSettings() {
     const checkReceipts = async () => {
       try {
         const cache = await caches.open('ams-push-test-receipts');
+        const visible = await setup.registration.getNotifications().catch(() => []);
         const results = await Promise.all(['workout_reminder', 'weekly_checkin'].map(async kind => {
           const reply = await cache.match(`/push-test-receipts/${kind}`);
-          return await reply?.text() === test.id;
+          return await reply?.text() === test.id
+            || visible.some(notification => notification.data?.testId === test.id && notification.data?.testKind === kind);
         }));
         if (!active) return;
         if (results.every(Boolean)) {

@@ -140,17 +140,28 @@ async function sendDelivery(job, vapidDetails) {
     return;
   }
 
-  const payload = {
-    ...reminder,
-    title: job.is_test ? `Test: ${reminder.title}` : reminder.title,
-    tag: `am-${job.kind}-${job.occurrence}`,
-    ...(job.is_test ? { testId: job.occurrence, testKind: job.kind } : {}),
-  };
+  const title = job.is_test ? `Test: ${reminder.title}` : reminder.title;
+  const tag = `am-${job.kind}-${job.occurrence}`;
+  const data = { url: reminder.url, ...(job.is_test ? { testId: job.occurrence, testKind: job.kind } : {}) };
+  const payload = { title, tag, body: reminder.body, ...data };
+  if (job.app_origin) {
+    // WebKit can present this even if the service worker is unavailable.
+    payload.web_push = 8030;
+    payload.mutable = Boolean(job.is_test);
+    payload.notification = {
+      title,
+      tag,
+      body: reminder.body,
+      navigate: new URL(reminder.url, job.app_origin).href,
+      icon: new URL('/am-logo-192.png', job.app_origin).href,
+      data,
+    };
+  }
   try {
     await webPush.sendNotification(
       { endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } },
       JSON.stringify(payload),
-      { vapidDetails, timeout: SEND_TIMEOUT_MS, TTL: job.is_test ? 90 : 3600 },
+      { vapidDetails, timeout: SEND_TIMEOUT_MS, TTL: job.is_test ? 180 : 3600, urgency: job.is_test ? 'high' : 'normal' },
     );
     recordTest(job, 'Accepted by push service');
     finishDelivery(job.id);
@@ -175,7 +186,7 @@ export async function deliverPendingPushes() {
   }
   pool.query('DELETE FROM web_push_deliveries WHERE expires_at <= unixepoch()');
   const jobs = pool.query(`
-    SELECT d.*, ps.endpoint, ps.p256dh, ps.auth, cp.reminder_preferences
+    SELECT d.*, ps.endpoint, ps.p256dh, ps.auth, ps.app_origin, cp.reminder_preferences
     FROM web_push_deliveries d
     JOIN web_push_subscriptions ps ON ps.id = d.subscription_id
     JOIN sessions s ON s.id = ps.session_id AND s.user_id = ps.user_id AND s.revoked_at IS NULL

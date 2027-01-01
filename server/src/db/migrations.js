@@ -1595,6 +1595,15 @@ const MIGRATIONS = [
       }
     }),
   },
+  {
+    name: '2027-01-01-add-web-push-app-origin',
+    up: () => {
+      const columns = pool.query("SELECT name FROM pragma_table_info('web_push_subscriptions')").rows;
+      if (!columns.some(column => column.name === 'app_origin')) {
+        pool.query('ALTER TABLE web_push_subscriptions ADD COLUMN app_origin TEXT');
+      }
+    },
+  },
 ];
 
 export function runMigrations() {

@@ -1650,6 +1650,25 @@ const MIGRATIONS = [
       if (!column) pool.query('ALTER TABLE workout_exercises ADD COLUMN rest_is_explicit INTEGER');
     },
   },
+  {
+    name: '2027-01-01-restore-gst-warm-ups-from-buddy-sheet',
+    up: () => pool.query(`
+      INSERT INTO workout_exercises
+        (workout_id, exercise_id, order_index, sets, reps, duration_secs, rest_secs, group_type, group_label, notes)
+      SELECT w.id, warmup.id, MIN(slot.order_index) - 1, 1, '10:00', 600, 0, 'warmup', 'Warm Up', ?
+      FROM workouts w
+      JOIN exercises warmup ON warmup.id = 8 AND warmup.name = 'Warm Up'
+      JOIN workout_exercises slot ON slot.workout_id = w.id
+      WHERE w.program_id = 29 AND w.owner_user_id IS NULL
+        AND ((w.id = 52 AND w.title = 'Bodyweight - GST  Calisthenics - Session 2')
+          OR (w.id = 276 AND w.title = 'Bodyweight - GST  Calisthenics W2 - Session 2'))
+        AND NOT EXISTS (
+          SELECT 1 FROM workout_exercises existing WHERE existing.workout_id = w.id
+            AND (existing.group_type = 'warmup' OR existing.exercise_id = warmup.id)
+        )
+      GROUP BY w.id, warmup.id
+    `, ['Choose 10 minutes of dynamic prep for the workout ahead. Ideas include arm circles, German arm swings, trunk circles, hanging scapular shrugs, plank scapular shrugs and circles, and wrist prep.']),
+  },
 ];
 
 export function runMigrations() {

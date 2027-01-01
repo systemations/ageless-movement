@@ -49,6 +49,49 @@ export function OpenPhoneReminder() {
   );
 }
 
+function ReminderSheet({ reminders, onDismiss }) {
+  const dialog = useRef(null);
+  useEffect(() => {
+    const sheet = dialog.current;
+    sheet.showModal();
+    return () => sheet.close();
+  }, []);
+
+  return (
+    <dialog
+      ref={dialog}
+      className="phone-reminder-sheet"
+      aria-labelledby="phone-reminder-heading"
+      onCancel={event => {
+        event.preventDefault();
+        onDismiss();
+      }}
+      onClick={event => { if (event.target === event.currentTarget) onDismiss(); }}
+    >
+      <div className="phone-reminder-sheet-content">
+        <div className="phone-reminder-sheet-header">
+          <h2 id="phone-reminder-heading">Recent reminders</h2>
+          <button type="button" className="btn-secondary" onClick={onDismiss}>Close</button>
+        </div>
+        {reminders.map(reminder => (
+          <Link
+            key={reminder.id}
+            className="phone-reminder-sheet-link"
+            to={`/reminders/open/${reminder.id}`}
+            state={{ fromReminderList: true }}
+          >
+            <span>
+              <strong>{reminderAction[reminder.kind]}</strong>
+              {reminder.body && <small>{reminder.body}</small>}
+            </span>
+            <span aria-hidden="true">›</span>
+          </Link>
+        ))}
+      </div>
+    </dialog>
+  );
+}
+
 export default function PhoneReminderLinks() {
   const { user, token } = useAuth();
   const location = useLocation();
@@ -104,30 +147,12 @@ export default function PhoneReminderLinks() {
 
   if (!active || hide || reminders.length === 0) return null;
   return (
-    <aside aria-label="Recent reminders" className="card" style={{
-      position: 'fixed', zIndex: 205, bottom: 'calc(var(--nav-height) + env(safe-area-inset-bottom, 0px) + 16px)',
-      left: '50%', transform: 'translateX(-50%)', width: 'calc(100% - 32px)', maxWidth: 448,
-      padding: '12px 16px', boxShadow: '0 8px 32px rgba(0,0,0,.22)',
-    }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <strong>Recent reminders</strong>
-        <button type="button" className="btn-secondary" style={{ width: 'auto', padding: '6px 9px', fontSize: 12 }}
-          onClick={() => {
-            reminders.forEach(reminder => dismissed.current.add(reminder.id));
-            setReminders([]);
-          }}>Dismiss</button>
-      </div>
-      {reminders.map(reminder => (
-        <Link key={reminder.id} to={`/reminders/open/${reminder.id}`} state={{ fromReminderList: true }} style={{
-          display: 'block', padding: '8px 0', borderTop: '1px solid var(--divider)', marginTop: 4,
-          color: 'var(--text-primary)', textDecoration: 'none',
-        }}>
-          <span style={{ fontWeight: 700 }}>{reminderAction[reminder.kind]}</span>
-          {reminder.body && <span style={{ display: 'block', color: 'var(--text-secondary)', fontSize: 13 }}>
-            {reminder.body}
-          </span>}
-        </Link>
-      ))}
-    </aside>
+    <ReminderSheet
+      reminders={reminders}
+      onDismiss={() => {
+        reminders.forEach(reminder => dismissed.current.add(reminder.id));
+        setReminders([]);
+      }}
+    />
   );
 }

@@ -625,3 +625,74 @@ img[src="/logo.png"] {
 .tab-back-bar {
   padding: 8px 16px 0;
 }
+
+
+.phone-reminder-sheet {
+  position: fixed;
+  inset: auto 0 0;
+  margin: 0 auto;
+  width: 100%;
+  max-width: 480px;
+  max-height: 80dvh;
+  padding: 0;
+  overflow-y: auto;
+  color: var(--text-primary);
+  background: var(--bg-card);
+  border: 1px solid var(--divider);
+  border-radius: 20px 20px 0 0;
+  box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.25);
+}
+
+.phone-reminder-sheet::backdrop {
+  background: rgba(0, 0, 0, 0.58);
+}
+
+.phone-reminder-sheet-content {
+  padding: 16px 18px calc(18px + env(safe-area-inset-bottom, 0px));
+}
+
+.phone-reminder-sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.phone-reminder-sheet-header h2 {
+  font-size: 18px;
+  margin: 0;
+}
+
+.phone-reminder-sheet-header button {
+  width: auto;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+
+.phone-reminder-sheet-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  margin-top: 8px;
+  padding: 11px 14px;
+  border: 1px solid var(--divider);
+  border-radius: 12px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+.phone-reminder-sheet-link small {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.phone-reminder-sheet-link > span:last-child {
+  color: var(--accent);
+  font-size: 22px;
+}

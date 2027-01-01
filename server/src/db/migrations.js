@@ -1544,6 +1544,57 @@ const MIGRATIONS = [
       `);
     }),
   },
+  {
+    name: '2027-01-01-center-strength-and-skill-covers',
+    up: () => pool.transaction(() => {
+      const cover = name => `/uploads/workout-covers/${name}.webp`;
+      const programs = [
+        [6, 'AMS | Foundations | Upper', cover('program-upper-parallette-push-up'), 'upper-foundations-parallette-push-up'],
+        [46, 'Pickleball Performance | Gym (2x/Week)', cover('pickleball-gym-2x-copenhagen'), 'gym-pallof-press'],
+        [47, 'AMS | Kettlebell Foundations', '/programs/windmill-kb.jpg', 'program-kettlebell-goblet-squat'],
+      ];
+      for (const [id, title, previous, filename] of programs) {
+        pool.query(`
+          UPDATE programs SET image_url = ?
+          WHERE id = ? AND TRIM(title) = ? AND status = 'published' AND image_url = ?
+        `, [cover(filename), id, title, previous]);
+      }
+
+      const reframedWorkouts = [
+        [61, 'Bodyweight - Beginner - Session 6', 70, 'bodyweight-main-06', 'bodyweight-session-6-dip'],
+        [63, 'Bodyweight - Beginner - Session 8', 410, 'bodyweight-main-08', 'bodyweight-session-8-v-snap'],
+      ];
+      for (const [id, title, exercise, previous, filename] of reframedWorkouts) {
+        pool.query(`
+          UPDATE workouts SET image_url = ?
+          WHERE id = ? AND title = ? AND status = 'published' AND image_url = ?
+            AND EXISTS (SELECT 1 FROM workout_exercises we WHERE we.workout_id = workouts.id AND we.exercise_id = ?)
+        `, [cover(filename), id, title, cover(previous), exercise]);
+      }
+      pool.query(`
+        UPDATE workouts SET image_url = ?
+        WHERE program_id = 50 AND title = 'Mon: Upper A, overhead and handstand' AND image_url = ?
+      `, [cover('upper-a-handstand-coast'), cover('upper-a-freestanding-handstand')]);
+
+      // Repeated sessions share their prescribed main lift. Keep coach-uploaded covers.
+      const strengthSessions = [
+        [47, 'Press & Core | Kettlebell', 48, 'kettlebell-bottoms-up-press'],
+        [47, 'Power & Full-Body | Kettlebell', 2093, 'kettlebell-two-hand-swing'],
+        [45, 'Hips & Shoulders | Extension & Flexion', 295, 'gym-standing-dumbbell-press'],
+        [45, 'Hips & Shoulders | Adduction & Abduction', 63, 'pickleball-gym-2x-copenhagen'],
+        [46, 'Full Body A | Extension, Flexion & Overhead', 295, 'gym-standing-dumbbell-press'],
+        [46, 'Full Body B | Lateral, Rotation & Stability', 1309, 'gym-pallof-press'],
+      ];
+      for (const [program, title, exercise, filename] of strengthSessions) {
+        pool.query(`
+          UPDATE workouts SET image_url = ?
+          WHERE program_id = ? AND title = ? AND status = 'published'
+            AND TRIM(COALESCE(image_url, '')) = ''
+            AND EXISTS (SELECT 1 FROM workout_exercises we WHERE we.workout_id = workouts.id AND we.exercise_id = ?)
+        `, [cover(filename), program, title, exercise]);
+      }
+    }),
+  },
 ];
 
 export function runMigrations() {

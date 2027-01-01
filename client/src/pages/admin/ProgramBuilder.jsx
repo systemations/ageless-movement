@@ -562,8 +562,13 @@ export default function ProgramBuilder({ onEditWorkout }) {
         <ImageUpload
           value={form.image_url}
           onChange={(v) => setForm({ ...form, image_url: v })}
+          width={150}
+          height={150}
           label="Program Thumbnail"
         />
+        <p style={{ fontSize: 12, color: 'var(--text-secondary)', margin: '6px 0 14px' }}>
+          Centre the person in the square preview. Show a main strength exercise or the full skill the program teaches.
+        </p>
 
         <div className="input-group">
           <label>Intro video URL (Vimeo)</label>

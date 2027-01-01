@@ -620,7 +620,10 @@ export default function WorkoutBuilder({
           <div style={{ background: 'var(--bg-card)', borderRadius: 12, padding: 20, marginBottom: 20 }}>
             <h3 style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-secondary)', letterSpacing: 0.5, marginBottom: 12 }}>WORKOUT DETAILS</h3>
             <div style={{ marginBottom: 12 }}>
-              <ImageUpload value={workoutForm.image_url} onChange={v => setWorkoutForm({ ...workoutForm, image_url: v })} label="Workout Thumbnail" />
+              <ImageUpload value={workoutForm.image_url} onChange={v => setWorkoutForm({ ...workoutForm, image_url: v })} width={150} height={150} label="Workout Thumbnail" />
+              <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 6 }}>
+                Centre the person and equipment in the square preview. Choose a still of the main exercise or the full skill.
+              </p>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               <div>

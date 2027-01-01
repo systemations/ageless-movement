@@ -440,7 +440,10 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
       {!isFollowAlong && sections.map(({ warmup, blocks }, sectionIndex) => (
         <section key={sectionIndex} className="workout-section">
           {hasWarmup && <h2 className="workout-section-heading">{warmup ? 'Warm-up' : 'Main workout'}</h2>}
-          <div className={warmup ? 'workout-warmup-card' : undefined}>
+          <div
+            className={warmup ? 'workout-warmup-card' : undefined}
+            style={warmup ? { '--block-color': getBlockColor('warmup') } : undefined}
+          >
             {blocks.map(({ block: group, index: gi }) => {
               const soloRound = !group.runsRounds && ['superset', 'triset', 'giant', 'circuit'].includes(group.type);
               const displayType = soloRound ? 'standard' : group.type;
@@ -458,7 +461,7 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
               return (
                 <div
                   key={gi}
-                  className={warmup ? 'workout-warmup-block' : `workout-block${group.type ? ' workout-labeled-block' : ''}${group.runsRounds ? ' workout-round-card' : ''}`}
+                  className={warmup ? 'workout-warmup-block' : `workout-block${group.type ? ' workout-labeled-block' : ''}`}
                   style={{ '--block-color': blockColor }}
                 >
                   {/* Block header */}

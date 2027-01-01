@@ -7,6 +7,7 @@ import ExerciseDetailModal from '../../components/ExerciseDetailModal';
 import ExerciseThumb, { getExerciseLabel } from '../../components/ExerciseThumb';
 import FavButton from '../../components/FavButton';
 import WorkoutThumb from '../../components/WorkoutThumb';
+import { localIso } from '../../lib/weekDates';
 import { getWorkoutBlocks } from '../../lib/workoutBlocks';
 import { formatTargetWeight, formatLastLogged, formatEffort } from '../../lib/prescribedWeight';
 
@@ -66,8 +67,9 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
   const [playing, setPlaying] = useState(false);
   const [openBlockHelp, setOpenBlockHelp] = useState(null);
   const [showSchedule, setShowSchedule] = useState(false);
-  const [scheduleDate, setScheduleDate] = useState(() => prefillScheduleDate || new Date().toISOString().split('T')[0]);
+  const [scheduleDate, setScheduleDate] = useState(() => prefillScheduleDate || localIso(new Date()));
   const [scheduling, setScheduling] = useState(false);
+  const [scheduleTime, setScheduleTime] = useState('');
   const [scheduleMsg, setScheduleMsg] = useState('');
   const [swappedExercises, setSwappedExercises] = useState({});
   const [searchParams, setSearchParams] = useSearchParams();
@@ -702,7 +704,7 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
             <div style={{ width: 40, height: 4, borderRadius: 2, background: 'var(--divider)', margin: '0 auto 16px' }} />
             <h3 style={{ fontSize: 18, fontWeight: 700, marginBottom: 6 }}>Add to Schedule</h3>
             <p style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 16 }}>
-              Pick a day to add <strong style={{ color: 'var(--text-primary)' }}>{workout.title}</strong> to your personal schedule.
+              Pick a day and an optional start time for <strong style={{ color: 'var(--text-primary)' }}>{workout.title}</strong>.
             </p>
 
             <label style={{ fontSize: 11, color: 'var(--text-tertiary)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5, display: 'block', marginBottom: 6 }}>
@@ -733,7 +735,7 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
                   onClick={() => {
                     const d = new Date();
                     d.setDate(d.getDate() + opt.offset);
-                    setScheduleDate(d.toISOString().split('T')[0]);
+                    setScheduleDate(localIso(d));
                   }}
                   style={{
                     flex: 1, padding: '8px 4px', borderRadius: 8,
@@ -743,6 +745,19 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
                 >{opt.label}</button>
               ))}
             </div>
+
+            <label htmlFor="new-workout-time" style={{ display: 'block', fontSize: 13, marginBottom: 6 }}>
+              Start time (optional)
+            </label>
+            <input
+              id="new-workout-time" type="time" value={scheduleTime}
+              onChange={e => setScheduleTime(e.target.value)}
+              style={{
+                width: '100%', minHeight: 44, padding: '8px 12px', borderRadius: 10,
+                border: '1px solid var(--divider)', background: 'var(--bg-primary)',
+                color: 'var(--text-primary)', fontSize: 16, marginBottom: 16,
+              }}
+            />
 
             {scheduleMsg && (
               <p style={{ fontSize: 13, color: 'var(--accent-mint)', textAlign: 'center', marginBottom: 10 }}>
@@ -757,20 +772,21 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
                   const res = await fetch('/api/schedule', {
                     method: 'POST',
                     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ workout_id: workout.id, scheduled_date: scheduleDate }),
+                    body: JSON.stringify({ workout_id: workout.id, scheduled_date: scheduleDate, scheduled_time: scheduleTime || null }),
                   });
                   if (res.ok) {
                     setScheduleMsg(`Added to ${scheduleDate}`);
                     setTimeout(() => { setShowSchedule(false); setScheduleMsg(''); }, 900);
                   } else {
-                    setScheduleMsg('Failed to add - try again');
+                    const data = await res.json().catch(() => ({}));
+                    setScheduleMsg(data.error || 'Could not add the workout. Try again.');
                   }
                 } catch (err) {
                   setScheduleMsg('Network error');
                 }
                 setScheduling(false);
               }}
-              disabled={scheduling}
+              disabled={scheduling || !scheduleDate}
               className="btn-primary"
               style={{ fontSize: 15, opacity: scheduling ? 0.5 : 1 }}
             >

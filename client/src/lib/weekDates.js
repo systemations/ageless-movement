@@ -29,3 +29,11 @@ export function weekLabel(dates) {
     ? `${first.getDate()} to ${last.getDate()} ${mon(last)}`
     : `${first.getDate()} ${mon(first)} to ${last.getDate()} ${mon(last)}`;
 }
+
+
+export function formatWorkoutTime(time) {
+  const [hour, minute] = time.split(':').map(Number);
+  return new Intl.DateTimeFormat(undefined, {
+    hour: 'numeric', minute: '2-digit', timeZone: 'UTC',
+  }).format(new Date(Date.UTC(2000, 0, 1, hour, minute)));
+}

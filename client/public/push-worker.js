@@ -1,7 +1,11 @@
 self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
 
-const reminderPaths = new Set(['/home', '/progress?view=checkin']);
+const reminderPaths = new Set(['/home', '/home?checkin=daily', '/progress?view=checkin']);
+function reminderPath(path) {
+  return reminderPaths.has(path) || (typeof path === 'string' && /^\/explore\?workout=[1-9]\d*$/.test(path))
+    ? path : '/home';
+}
 
 self.addEventListener('push', event => {
   let message;
@@ -11,7 +15,7 @@ self.addEventListener('push', event => {
   const proposed = event.notification || message?.notification || message;
   if (!proposed) return;
   const data = proposed.data || message || {};
-  const path = reminderPaths.has(data.url) ? data.url : '/home';
+  const path = reminderPath(data.url);
 
   event.waitUntil((async () => {
     await self.registration.showNotification(proposed.title || 'Ageless Movement', {
@@ -34,7 +38,7 @@ self.addEventListener('notificationclick', event => {
   event.notification.close();
   event.waitUntil((async () => {
     const path = event.notification.data?.url;
-    const target = new URL(reminderPaths.has(path) ? path : '/home', self.location.origin).href;
+    const target = new URL(reminderPath(path), self.location.origin).href;
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const existing = windows.find(client => client.url === target)
       || windows.find(client => new URL(client.url).origin === self.location.origin);

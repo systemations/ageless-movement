@@ -4,6 +4,9 @@ import pool from '../db/pool.js';
 import { authenticateToken, requireRole } from '../middleware/auth.js';
 import { parsePushSubscription, pushIdentity, queueTestPush, testPushResults } from '../lib/webPush.js';
 
+import { localDay } from '../lib/localDay.js';
+import { getPendingScheduledWorkouts, shiftScheduleDate } from '../lib/workoutSchedule.js';
+
 const router = Router();
 
 function appOrigin(req) {
@@ -75,7 +78,15 @@ router.post('/test', testLimiter, (req, res) => {
   `, [req.user.id, req.user.sid, typeof req.body?.endpoint === 'string' ? req.body.endpoint : '']).rows[0];
   if (!subscription) return res.status(409).json({ error: 'Turn on phone notifications on this device first.' });
   pool.query('UPDATE web_push_subscriptions SET app_origin = ? WHERE id = ?', [appOrigin(req), subscription.id]);
-  const testId = queueTestPush(subscription.id, req.user.sid);
+  const profile = pool.query('SELECT timezone FROM client_profiles WHERE user_id = ?', [req.user.id]).rows[0];
+  const today = localDay(null, profile?.timezone || 'Europe/Dublin');
+  let workout;
+  for (let offset = 0; offset < 14 && !workout; offset++) {
+    const date = shiftScheduleDate(today, offset);
+    const [next] = getPendingScheduledWorkouts(req.user.id, date);
+    if (next) workout = { ...next, scheduled_date: date };
+  }
+  const testId = queueTestPush(subscription.id, req.user.sid, workout);
   res.status(202).json({ queued: true, testId });
 });
 

@@ -6,6 +6,7 @@ import { useFavourites } from '../../context/FavouritesContext';
 import { CalendarIcon } from '../../components/Icons';
 import WorkoutThumb, { MiniThumb } from '../../components/WorkoutThumb';
 import EnhancedToday, { invalidateTodayCache } from '../../components/EnhancedToday';
+import WorkoutTimeEditor, { WorkoutTimeButton } from '../../components/WorkoutTimeEditor';
 import NotificationPopup from '../../components/NotificationPopup';
 import { cachedGet } from '../../lib/apiCache';
 import { getWeekDates, localIso, weekLabel } from '../../lib/weekDates';
@@ -64,6 +65,7 @@ export default function Home() {
   const [moveTarget, setMoveTarget] = useState(null); // 'YYYY-MM-DD'
   const [movePermanent, setMovePermanent] = useState(false);
   const [moveSaving, setMoveSaving] = useState(false);
+  const [editingTime, setEditingTime] = useState(null);
   const [athleteFeatures, setAthleteFeatures] = useState(homeCache.athleteFeatures);
   const [hasEnhancedToday, setHasEnhancedToday] = useState(homeCache.hasEnhancedToday);
   const [notifications, setNotifications] = useState([]);
@@ -171,7 +173,7 @@ export default function Home() {
 
   const fetchNotifications = async () => {
     try {
-      const res = await fetch('/api/notifications/active', { headers: { Authorization: `Bearer ${token}` } });
+      const res = await fetch(`/api/notifications/active?${timezoneQuery}`, { headers: { Authorization: `Bearer ${token}` } });
       if (!res.ok) return;
       const d = await res.json();
       setNotifications(d.notifications || []);
@@ -202,6 +204,11 @@ export default function Home() {
       });
     } catch (err) { console.error(err); }
   };
+
+  const dailyCheckinLink = new URLSearchParams(location.search).get('checkin') === 'daily';
+  useEffect(() => {
+    if (dailyCheckinLink) fetchNotifications();
+  }, [dailyCheckinLink]);
 
   // If the URL has ?day=YYYY-MM-DD (e.g. user navigated back from a workout
   // preview), reopen the day-detail sheet for that date.
@@ -389,7 +396,7 @@ export default function Home() {
     if (!movingWorkout || !moveTarget) return;
     setMoveSaving(true);
     try {
-      await fetch('/api/schedule/reschedule', {
+      const res = await fetch('/api/schedule/reschedule', {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -400,13 +407,16 @@ export default function Home() {
           permanent: movePermanent,
         }),
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'Could not move the workout.');
+      }
       setMovingWorkout(null);
       setMoveTarget(null);
       fetchWeekSchedule();
-      // Refresh the day detail if still open
-      if (selectedDay) openDay(selectedDay);
+      invalidateTodayCache();
     } catch (err) {
-      console.error('Reschedule error:', err);
+      modal.notify(err.message);
     }
     setMoveSaving(false);
   };
@@ -830,39 +840,14 @@ export default function Home() {
                 }}>REST DAY</span>
               )}
             </div>
-            {/* Limit display: always show SCHEDULED + user ADDED; cap PROGRAM suggestions at 2.
-                Coach-scheduled work is locked in; we only surface a couple of program options
-                so the sheet doesn't become a long unfilterable list. */}
-            {(() => { return null; })()}
-
             <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 12 }}>
-              {(() => {
-                const scheduled = dayWorkouts.filter(w => w.source === 'block').length;
-                const added = dayWorkouts.filter(w => w.source === 'user').length;
-                const programTotal = dayWorkouts.filter(w => w.source === 'program').length;
-                const programShown = Math.min(programTotal, Math.max(0, 3 - scheduled - added));
-                const total = scheduled + added + programShown + dayLoggedWorkouts.length;
-                const hiddenProgram = programTotal - programShown;
-                let txt = `${total} workout${total === 1 ? '' : 's'}`;
-                if (dayLoggedWorkouts.length > 0) txt += ` (${dayLoggedWorkouts.length} logged)`;
-                if (hiddenProgram > 0) txt += ` · +${hiddenProgram} more suggestion${hiddenProgram === 1 ? '' : 's'}`;
-                return txt;
-              })()}
+              {dayWorkouts.length} scheduled
+              {dayLoggedWorkouts.length > 0 && ` · ${dayLoggedWorkouts.length} logged`}
             </p>
 
-            {/* Scheduled & program workouts - cap program at 2 */}
-            {(() => {
-              const scheduled = dayWorkouts.filter(w => w.source === 'block');
-              const added = dayWorkouts.filter(w => w.source === 'user');
-              const programAll = dayWorkouts.filter(w => w.source === 'program');
-              const remaining = Math.max(0, 3 - scheduled.length - added.length);
-              const programShown = programAll.slice(0, Math.min(2, remaining));
-              // Preserve original order: scheduled, user, then capped program
-              return [...scheduled, ...added, ...programShown];
-            })().map((w, idx) => {
+            {dayWorkouts.map((w, idx) => {
               const isProgram = w.source === 'program';
               const isBlock = w.source === 'block';
-              const isPrescribed = isProgram || isBlock;
               const key = w.schedule_id ?? `${w.source}-${w.workout_id ?? w.session_ref}-${idx}`;
               return (
                 <div
@@ -921,12 +906,15 @@ export default function Home() {
                     </div>
                     <p style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
                       {w.duration_mins} mins · {w.body_parts || w.workout_type}
-                      {isBlock && w.time_slot ? ` · ${w.time_slot}` : ''}
+                      {isBlock && w.time_slot && !w.scheduled_time ? ` · ${w.time_slot}` : ''}
                     </p>
                     {w.program_title && isProgram && (
                       <p style={{ fontSize: 10, color: 'var(--accent)', fontWeight: 600, marginTop: 2 }}>
                         {w.program_title} · W{w.week_number} D{w.day_number}
                       </p>
+                    )}
+                    {w.workout_id && !w.completed && (
+                      <WorkoutTimeButton workout={w} onEdit={() => setEditingTime({ workout: w, date: selectedDay })} />
                     )}
                   </div>
                   {isProgram ? (
@@ -1647,17 +1635,27 @@ export default function Home() {
           kinds (announcement, offer, challenge, custom) still show
           regardless because those are coach-driven business comms,
           not the optional check-in nudge. */}
+      {editingTime && (
+        <WorkoutTimeEditor
+          {...editingTime} onClose={() => setEditingTime(null)}
+          onSaved={() => openDay(editingTime.date)}
+        />
+      )}
       {(() => {
         const visibleNotifs = notifications.filter(
           (n) => prefs.daily_checkin !== false || n.kind !== 'daily_checkin',
         );
         if (visibleNotifs.length === 0) return null;
-        const head = visibleNotifs[0];
+        const head = (dailyCheckinLink && visibleNotifs.find(n => n.kind === 'daily_checkin')) || visibleNotifs[0];
+        const finishDailyLink = () => {
+          if (dailyCheckinLink && head.kind === 'daily_checkin') navigate('/home', { replace: true });
+        };
         return (
           <NotificationPopup
+            key={head.id}
             notification={head}
-            onDismiss={() => dismissNotification(head)}
-            onCompleteCheckin={(payload) => completeCheckin(head, payload)}
+            onDismiss={() => { dismissNotification(head); finishDailyLink(); }}
+            onCompleteCheckin={async (payload) => { await completeCheckin(head, payload); finishDailyLink(); }}
           />
         );
       })()}

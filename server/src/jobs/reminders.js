@@ -2,8 +2,8 @@
 // atomically with its in-app notification and any queued phone deliveries.
 import pool from '../db/pool.js';
 import { isBetaMode } from '../lib/settings.js';
-import { getScheduledForDate } from '../lib/workoutSchedule.js';
-import { deliverPendingPushes, queueReminderPush } from '../lib/webPush.js';
+import { getPendingScheduledWorkouts, shiftScheduleDate } from '../lib/workoutSchedule.js';
+import { deliverPendingPushes, queueReminderPush, workoutReminder } from '../lib/webPush.js';
 
 const POLL_INTERVAL_MS = 60 * 1000;
 const TICK_WINDOW_MIN = 5;
@@ -83,23 +83,6 @@ const SCHEDULE = {
     cta_label: 'Open supplements',
     cta_url: '/home',
   },
-  workout_reminder: {
-    weekday: '*',
-    hour: 7, minute: 30,
-    title: 'Today\'s session',
-    body: 'Your training is ready - hit it before the day gets busy.',
-    cta_label: 'Open today',
-    cta_url: '/home',
-    skipIf: (userId, ymd) => {
-      const completed = new Set(pool.query(
-        'SELECT workout_id FROM workout_logs WHERE user_id = ? AND date = ? AND completed = 1',
-        [userId, ymd],
-      ).rows.map(row => row.workout_id));
-      return !getScheduledForDate(userId, ymd).some(
-        entry => entry.workout_id && !entry.completed && !completed.has(entry.workout_id),
-      );
-    },
-  },
 };
 
 // Returns { weekday: 1-7, hour, minute, ymd } for "now" in `tz`.
@@ -139,23 +122,61 @@ function withinFireWindow(now, target) {
   return delta >= 0 && delta <= TICK_WINDOW_MIN;
 }
 
-function deliver(userId, kind, schedule, ymd, inApp, push) {
+function deliver(userId, kind, schedule, ymd, inApp, push, workout) {
+  const workoutKey = workout ? `:${workout.workout_id}:${workout.scheduled_time || 'default'}` : '';
   pool.transaction(() => {
     pool.query(`
       INSERT INTO reminder_log (user_id, reminder_kind, fired_local_date, payload_json)
       VALUES (?, ?, ?, ?)
       ON CONFLICT(user_id, reminder_kind, fired_local_date) DO NOTHING
-    `, [userId, kind, ymd, JSON.stringify({ title: schedule.title, body: schedule.body })]);
+    `, [userId, kind + workoutKey, ymd, JSON.stringify({ title: schedule.title, body: schedule.body })]);
     if (pool.query('SELECT changes() AS count').rows[0].count !== 1) return;
     if (inApp) {
       pool.query(`
         INSERT INTO in_app_notifications
-          (kind, title, body, cta_label, cta_url, audience, audience_user_id, recurrence, active)
-        VALUES ('custom', ?, ?, ?, ?, 'user', ?, 'none', 1)
-      `, [schedule.title, schedule.body, schedule.cta_label, schedule.cta_url, userId]);
+          (kind, title, body, cta_label, cta_url, audience, audience_user_id, recurrence, active, ends_at)
+        VALUES ('custom', ?, ?, ?, ?, 'user', ?, 'none', 1, ?)
+      `, [schedule.title, schedule.body, schedule.cta_label, schedule.cta_url, userId,
+        workout ? new Date(Date.now() + 3600_000).toISOString().slice(0, 19).replace('T', ' ') : null]);
     }
-    if (push) queueReminderPush(userId, kind, ymd);
+    if (push) queueReminderPush(userId, kind, ymd + workoutKey, workout);
   });
+}
+
+const WORKOUT_LEAD_MIN = 30;
+const UNTIMED_WORKOUT_REMINDER = { hour: 7, minute: 30 };
+
+function deliverWorkoutReminders(userId, local, inApp, push) {
+  const send = (workout, date) => {
+    const reminder = workoutReminder(workout);
+    deliver(userId, 'workout_reminder', {
+      ...reminder, cta_label: 'Open workout', cta_url: reminder.url,
+    }, date, inApp, push, { ...workout, scheduled_date: date });
+  };
+
+  const localMinute = local.hour * 60 + local.minute;
+  for (const offset of [0, 1]) {
+    const date = shiftScheduleDate(local.ymd, offset);
+    const candidateTimes = pool.query(`
+      SELECT workout_id, scheduled_time FROM user_workout_times
+      WHERE user_id = ? AND scheduled_date = ?
+    `, [userId, date]).rows;
+    const due = new Set(candidateTimes.filter(({ scheduled_time }) => {
+      const [hour, minute] = scheduled_time.split(':').map(Number);
+      const target = offset * 1440 + hour * 60 + minute - WORKOUT_LEAD_MIN;
+      return localMinute >= target && localMinute <= target + WORKOUT_LEAD_MIN;
+    }).map(entry => entry.workout_id));
+    const untimedDue = offset === 0 && withinFireWindow(local, UNTIMED_WORKOUT_REMINDER);
+    if (due.size === 0 && !untimedDue) continue;
+    const workouts = getPendingScheduledWorkouts(userId, date);
+    for (const workout of workouts) {
+      if (due.has(workout.workout_id)) send(workout, date);
+    }
+    if (untimedDue) {
+      const untimed = workouts.find(workout => !workout.scheduled_time);
+      if (untimed) send(untimed, date);
+    }
+  }
 }
 
 export function runReminderTick(nowUtc = new Date()) {
@@ -177,6 +198,16 @@ export function runReminderTick(nowUtc = new Date()) {
     try { prefs = JSON.parse(reminder_preferences) || {}; }
     catch { continue; }
     const local = nowInTz(profile.timezone || DEFAULT_TIMEZONE, nowUtc);
+
+    const workoutInApp = prefs.workout_reminder === true;
+    const workoutPush = hasPush && prefs.workout_reminder !== false;
+    if (workoutInApp || workoutPush) {
+      try {
+        deliverWorkoutReminders(userId, local, workoutInApp, workoutPush);
+      } catch (error) {
+        console.error(`[reminders] workout delivery failed for user ${userId}:`, error.message);
+      }
+    }
 
     for (const [kind, schedule] of Object.entries(SCHEDULE)) {
       const inApp = !schedule.pushOnly && prefs[kind] === true;

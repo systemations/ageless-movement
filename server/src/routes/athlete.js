@@ -174,6 +174,7 @@ router.get('/today', authenticateToken, (req, res) => {
       session_type: entry.session_type || entry.workout_type || 'workout',
       duration_min: entry.duration_mins || 0,
       time_slot: entry.time_slot,
+      scheduled_time: entry.scheduled_time,
       session_ref: entry.session_ref,
       source: entry.source === 'user' ? 'user_added' : entry.source,
       workout: entry.workout_id ? { ...entry, id: entry.workout_id } : null,

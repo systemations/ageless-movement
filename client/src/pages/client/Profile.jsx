@@ -204,7 +204,7 @@ export default function Profile({ onBack }) {
           { key: 'daily_checkin',      label: 'Daily Check-in',      desc: 'Daily check-in on Home and a 6 pm phone reminder', icon: '📋' },
           { key: 'weekly_checkin',     label: 'Weekly Check-in',     desc: 'Sunday at 10 am if you haven’t checked in', icon: '📊' },
           { key: 'supplement_reminder',label: 'Supplement Reminder', desc: 'Daily reminder to take your supplements', icon: '💊' },
-          { key: 'workout_reminder',   label: 'Workout Reminders',   desc: '7:30 am on days with a scheduled workout', icon: '🏋️' },
+          { key: 'workout_reminder',   label: 'Workout Reminders',   desc: '30 minutes before a planned start, or 7:30 am for untimed workouts', icon: '🏋️' },
           // Synthetic "reminder" - lives on client_profiles.onboarding_checklist_dismissed_at
           // rather than reminder_preferences JSON, so it gets its own toggle handler below.
           // Hidden when the checklist is already fully done (auto-hides anyway).
@@ -451,7 +451,6 @@ export default function Profile({ onBack }) {
       {/* Settings Group 2 */}
       <div className="card" style={{ marginBottom: 12 }}>
         {[
-          { icon: '👥', label: 'About Dan', action: () => navigate('/explore') },
           { icon: '📋', label: 'Explore Plans', action: () => navigate('/plans') },
         ].map(({ icon, label, action }, i) => (
           <div key={label} onClick={action} style={{

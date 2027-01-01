@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { modal } from './Modal';
+import { formatWorkoutTime } from '../lib/weekDates';
 import WorkoutThumb from './WorkoutThumb';
 
 /* ─── Phase theme config ─── */
@@ -664,9 +665,9 @@ function SessionCard({ entry, theme, onNavigateWorkout, onRemove, stacked = fals
           }}>
             {(entry.session_type || '').replace(/_/g, ' ')}
           </span>
-          {entry.time_slot && (
+          {(entry.scheduled_time || entry.time_slot) && (
             <span style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 500 }}>
-              {entry.time_slot}
+              {entry.scheduled_time ? formatWorkoutTime(entry.scheduled_time) : entry.time_slot}
             </span>
           )}
           <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>

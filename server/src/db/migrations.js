@@ -1604,6 +1604,24 @@ const MIGRATIONS = [
       }
     },
   },
+  {
+    name: '2027-01-01-optional-workout-times',
+    up: () => pool.transaction(() => {
+      pool.query(`
+        CREATE TABLE IF NOT EXISTS user_workout_times (
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          scheduled_date TEXT NOT NULL,
+          workout_id INTEGER NOT NULL REFERENCES workouts(id) ON DELETE CASCADE,
+          scheduled_time TEXT NOT NULL,
+          PRIMARY KEY (user_id, scheduled_date, workout_id)
+        )
+      `);
+      const columns = pool.query("SELECT name FROM pragma_table_info('web_push_deliveries')").rows;
+      if (!columns.some(column => column.name === 'workout_context')) {
+        pool.query('ALTER TABLE web_push_deliveries ADD COLUMN workout_context TEXT');
+      }
+    }),
+  },
 ];
 
 export function runMigrations() {

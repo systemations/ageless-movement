@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { modal } from '../../components/Modal';
+import WorkoutTimeEditor, { WorkoutTimeButton } from '../../components/WorkoutTimeEditor';
 import { MiniThumb } from '../../components/WorkoutThumb';
 import { cachedGet } from '../../lib/apiCache';
 import { getWeekDates, localIso, weekLabel } from '../../lib/weekDates';
@@ -13,6 +15,7 @@ export default function WorkoutPlanner({ onBack, onSelectWorkout }) {
   const [workouts, setWorkouts] = useState([]);
   const [deletingWorkout, setDeletingWorkout] = useState(null); // { workout, date }
   const [deleteSaving, setDeleteSaving] = useState(false);
+  const [editingTime, setEditingTime] = useState(null);
   const [program, setProgram] = useState(null);
   const [weekSchedule, setWeekSchedule] = useState({}); // date -> [workout]
 
@@ -174,7 +177,7 @@ export default function WorkoutPlanner({ onBack, onSelectWorkout }) {
     if (!dropConfirm) return;
     setSaving(true);
     try {
-      await fetch('/api/schedule/reschedule', {
+      const res = await fetch('/api/schedule/reschedule', {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -185,10 +188,14 @@ export default function WorkoutPlanner({ onBack, onSelectWorkout }) {
           permanent,
         }),
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'Could not move the workout.');
+      }
       setDropConfirm(null);
-      fetchData(); // refresh
+      fetchData();
     } catch (err) {
-      console.error('Reschedule error:', err);
+      modal.notify(err.message);
     }
     setSaving(false);
   };
@@ -321,6 +328,9 @@ export default function WorkoutPlanner({ onBack, onSelectWorkout }) {
                       <p style={{ fontSize: 12, color: isToday ? 'var(--accent)' : 'var(--text-secondary)' }}>
                         {w.duration_mins ? (w.duration_mins >= 60 ? `${Math.floor(w.duration_mins / 60)}h ${w.duration_mins % 60}m` : `${w.duration_mins} min`) : ''}
                       </p>
+                      {w.workout_id && !w.completed && (
+                        <WorkoutTimeButton workout={w} onEdit={() => setEditingTime({ workout: w, date: iso })} />
+                      )}
                     </div>
                     {/* Delete icon */}
                     <button
@@ -541,6 +551,9 @@ export default function WorkoutPlanner({ onBack, onSelectWorkout }) {
             </div>
           </div>
         </div>
+      )}
+      {editingTime && (
+        <WorkoutTimeEditor {...editingTime} onClose={() => setEditingTime(null)} onSaved={fetchData} />
       )}
     </div>
   );

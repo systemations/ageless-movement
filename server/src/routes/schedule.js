@@ -2,7 +2,7 @@ import { Router } from 'express';
 import pool from '../db/pool.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { excludeHiddenDrafts } from '../lib/member-catalog.js';
-import { getScheduledForDate } from '../lib/workoutSchedule.js';
+import { getScheduledForDate, isScheduleDate, isWorkoutTime, shiftScheduleDate, writeWorkoutTime } from '../lib/workoutSchedule.js';
 
 const router = Router();
 
@@ -50,14 +50,8 @@ router.get('/', authenticateToken, (req, res) => {
 router.get('/week', authenticateToken, (req, res) => {
   try {
     const start = req.query.start;
-    if (!start) return res.status(400).json({ error: 'start query param required (YYYY-MM-DD)' });
-    const dates = [];
-    const base = new Date(start + 'T00:00:00');
-    for (let i = 0; i < 7; i++) {
-      const d = new Date(base);
-      d.setDate(base.getDate() + i);
-      dates.push(d.toISOString().split('T')[0]);
-    }
+    if (!isScheduleDate(start)) return res.status(400).json({ error: 'Choose a valid week start date.' });
+    const dates = Array.from({ length: 7 }, (_, offset) => shiftScheduleDate(start, offset));
     const byDate = {};
     dates.forEach(d => { byDate[d] = { count: 0, completed_count: 0, logged_count: 0, is_rest_day: false }; });
 
@@ -112,17 +106,24 @@ router.get('/week', authenticateToken, (req, res) => {
 });
 
 // POST /api/schedule
-// Body: { workout_id, scheduled_date, sort_order? }
+// Body: { workout_id, scheduled_date, sort_order?, scheduled_time? }
 router.post('/', authenticateToken, (req, res) => {
   try {
-    const { workout_id, scheduled_date, sort_order } = req.body;
-    if (!workout_id || !scheduled_date) {
-      return res.status(400).json({ error: 'workout_id and scheduled_date required' });
+    const { scheduled_date, sort_order, scheduled_time = null } = req.body;
+    const workout_id = Number(req.body.workout_id);
+    if (!Number.isSafeInteger(workout_id) || workout_id <= 0 || !isScheduleDate(scheduled_date)) {
+      return res.status(400).json({ error: 'Choose a workout and a valid calendar date.' });
+    }
+    if (scheduled_time !== null && !isWorkoutTime(scheduled_time)) {
+      return res.status(400).json({ error: 'Choose a valid start time.' });
     }
     const workout = pool.query(
       `SELECT id FROM workouts w WHERE w.id = ? AND ${excludeHiddenDrafts('w')}`, [workout_id]
     ).rows[0];
     if (!workout) return res.status(404).json({ error: 'Workout not found' });
+    const userId = req.user.id;
+    const restDay = pool.query('SELECT 1 FROM user_rest_days WHERE user_id = ? AND date = ?', [userId, scheduled_date]).rows[0];
+    if (restDay) return res.status(409).json({ error: 'Remove the rest day before adding a workout.' });
     // Reject duplicates: a workout can only appear once per day, whether it's
     // program-suggested, block-prescribed, or already user-added.
     const alreadyScheduled = getScheduledForDate(req.user.id, scheduled_date)
@@ -138,15 +139,43 @@ router.post('/', authenticateToken, (req, res) => {
       ).rows[0];
       order = existing?.c || 0;
     }
-    const result = pool.query(
-      `INSERT INTO user_scheduled_workouts (user_id, workout_id, scheduled_date, sort_order)
-       VALUES (?, ?, ?, ?) RETURNING id`,
-      [req.user.id, workout_id, scheduled_date, order]
-    );
-    res.json({ id: result.rows[0].id, success: true });
+    const id = pool.transaction(() => {
+      const saved = pool.query(
+        `INSERT INTO user_scheduled_workouts (user_id, workout_id, scheduled_date, sort_order)
+         VALUES (?, ?, ?, ?) RETURNING id`,
+        [req.user.id, workout_id, scheduled_date, order]
+      ).rows[0].id;
+      if (scheduled_time !== null) writeWorkoutTime(req.user.id, scheduled_date, workout_id, scheduled_time);
+      return saved;
+    });
+    res.json({ id, success: true });
   } catch (err) {
     console.error('Schedule post error:', err);
     res.status(500).json({ error: 'Server error' });
+  }
+});
+
+router.put('/time', authenticateToken, (req, res) => {
+  try {
+    const { scheduled_date, scheduled_time } = req.body || {};
+    const workoutId = Number(req.body?.workout_id);
+    if (!Number.isSafeInteger(workoutId) || workoutId <= 0 || !isScheduleDate(scheduled_date)) {
+      return res.status(400).json({ error: 'Choose a workout and a valid calendar date.' });
+    }
+    if (scheduled_time !== null && !isWorkoutTime(scheduled_time)) {
+      return res.status(400).json({ error: 'Choose a valid start time.' });
+    }
+    const userId = req.user.id;
+    const saved = pool.transaction(() => {
+      if (!getScheduledForDate(userId, scheduled_date).some(entry => entry.workout_id === workoutId)) return false;
+      writeWorkoutTime(userId, scheduled_date, workoutId, scheduled_time);
+      return true;
+    });
+    if (!saved) return res.status(404).json({ error: 'That workout is no longer scheduled for this day.' });
+    res.json({ scheduled_time });
+  } catch (error) {
+    console.error('Workout time save failed:', error.message);
+    res.status(500).json({ error: 'Could not save the workout time.' });
   }
 });
 
@@ -183,17 +212,18 @@ router.post('/rest-day', authenticateToken, (req, res) => {
   try {
     const { date } = req.body;
     if (!date) return res.status(400).json({ error: 'date required' });
-    pool.query(
-      'INSERT OR IGNORE INTO user_rest_days (user_id, date) VALUES (?, ?)',
-      [req.user.id, date]
-    );
-    // Auto-remove user-added scheduled workouts for this date.
-    // Prescribed (program/block) workouts are pattern-based and handled by
-    // the rest-day short-circuit in getScheduledForDate.
-    pool.query(
-      'DELETE FROM user_scheduled_workouts WHERE user_id = ? AND scheduled_date = ?',
-      [req.user.id, date]
-    );
+    pool.transaction(() => {
+      pool.query('INSERT OR IGNORE INTO user_rest_days (user_id, date) VALUES (?, ?)', [req.user.id, date]);
+      // Personal entries are removed on a rest day. Prescribed times can
+      // return if the client later removes the rest day.
+      pool.query(`
+        DELETE FROM user_workout_times
+        WHERE user_id = ? AND scheduled_date = ? AND workout_id IN (
+          SELECT workout_id FROM user_scheduled_workouts WHERE user_id = ? AND scheduled_date = ?
+        )
+      `, [req.user.id, date, req.user.id, date]);
+      pool.query('DELETE FROM user_scheduled_workouts WHERE user_id = ? AND scheduled_date = ?', [req.user.id, date]);
+    });
     res.json({ success: true });
   } catch (err) {
     console.error('Rest day post error:', err);
@@ -253,10 +283,13 @@ router.delete('/rest-day', authenticateToken, (req, res) => {
 // DELETE /api/schedule/:id
 router.delete('/:id', authenticateToken, (req, res) => {
   try {
-    const row = pool.query('SELECT user_id FROM user_scheduled_workouts WHERE id = ?', [req.params.id]).rows[0];
+    const row = pool.query('SELECT user_id, workout_id, scheduled_date FROM user_scheduled_workouts WHERE id = ?', [req.params.id]).rows[0];
     if (!row) return res.status(404).json({ error: 'Not found' });
     if (row.user_id !== req.user.id) return res.status(403).json({ error: 'Forbidden' });
-    pool.query('DELETE FROM user_scheduled_workouts WHERE id = ?', [req.params.id]);
+    pool.transaction(() => {
+      pool.query('DELETE FROM user_scheduled_workouts WHERE id = ?', [req.params.id]);
+      writeWorkoutTime(req.user.id, row.scheduled_date, row.workout_id, null);
+    });
     res.json({ success: true });
   } catch (err) {
     console.error('Schedule delete error:', err);
@@ -293,53 +326,50 @@ router.patch('/:id/complete', authenticateToken, (req, res) => {
 router.post('/reschedule', authenticateToken, (req, res) => {
   try {
     const { workout_id, program_id, original_date, new_date, permanent } = req.body;
-    if (!workout_id || !program_id || !original_date || !new_date) {
-      return res.status(400).json({ error: 'workout_id, program_id, original_date, and new_date required' });
+    if (!workout_id || !program_id || !isScheduleDate(original_date) || !isScheduleDate(new_date)) {
+      return res.status(400).json({ error: 'Choose a valid workout and date.' });
     }
+    const userId = req.user.id;
+    const workoutId = Number(workout_id);
+    const targetRestDay = pool.query('SELECT 1 FROM user_rest_days WHERE user_id = ? AND date = ?', [userId, new_date]).rows[0];
+    if (targetRestDay) return res.status(409).json({ error: 'Remove the rest day before moving a workout there.' });
 
-    const isPermanent = permanent ? 1 : 0;
+    const weekday = new Date(new_date + 'T12:00:00Z').getUTCDay() || 7;
+    pool.transaction(() => {
+      const movedFrom = pool.query(`
+        SELECT original_date FROM workout_reschedules
+        WHERE user_id = ? AND workout_id = ? AND permanent = 0 AND new_date = ?
+      `, [userId, workoutId, original_date]).rows[0]?.original_date || original_date;
+      if (permanent) {
+        pool.query('DELETE FROM workout_reschedules WHERE user_id = ? AND workout_id = ?', [userId, workoutId]);
+        pool.query(`
+          INSERT INTO workout_reschedules (user_id, program_id, workout_id, original_date, new_date, new_day_number, permanent)
+          VALUES (?, ?, ?, ?, ?, ?, 1)
+        `, [userId, program_id, workoutId, movedFrom, new_date, weekday]);
+      } else {
+        pool.query(`
+          DELETE FROM workout_reschedules
+          WHERE user_id = ? AND workout_id = ? AND permanent = 0 AND original_date = ?
+        `, [userId, workoutId, movedFrom]);
+        if (movedFrom !== new_date) {
+          pool.query(`
+            INSERT INTO workout_reschedules (user_id, program_id, workout_id, original_date, new_date, permanent)
+            VALUES (?, ?, ?, ?, ?, 0)
+          `, [userId, program_id, workoutId, movedFrom, new_date]);
+        }
+      }
 
-    if (isPermanent) {
-      // Calculate the new day_number from the new_date relative to the week start
-      // day_number 1 = Monday ... 7 = Sunday
-      const newDateObj = new Date(new_date + 'T00:00:00');
-      const jsDay = newDateObj.getDay(); // 0=Sun ... 6=Sat
-      const newDayNumber = jsDay === 0 ? 7 : jsDay; // convert to 1=Mon...7=Sun
-
-      // Remove any existing reschedule for this workout
-      pool.query(
-        'DELETE FROM workout_reschedules WHERE user_id = ? AND workout_id = ? AND permanent = 1',
-        [req.user.id, workout_id]
-      );
-
-      // Also clean up any one-off reschedules for this workout since permanent takes over
-      pool.query(
-        'DELETE FROM workout_reschedules WHERE user_id = ? AND workout_id = ? AND permanent = 0',
-        [req.user.id, workout_id]
-      );
-
-      pool.query(
-        `INSERT INTO workout_reschedules (user_id, program_id, workout_id, original_date, new_date, new_day_number, permanent)
-         VALUES (?, ?, ?, ?, ?, ?, 1)`,
-        [req.user.id, program_id, workout_id, original_date, new_date, newDayNumber]
-      );
-
-      res.json({ success: true, mode: 'permanent', new_day_number: newDayNumber });
-    } else {
-      // One-off: remove any existing one-off for this workout + original_date
-      pool.query(
-        'DELETE FROM workout_reschedules WHERE user_id = ? AND workout_id = ? AND permanent = 0 AND original_date = ?',
-        [req.user.id, workout_id, original_date]
-      );
-
-      pool.query(
-        `INSERT INTO workout_reschedules (user_id, program_id, workout_id, original_date, new_date, permanent)
-         VALUES (?, ?, ?, ?, ?, 0)`,
-        [req.user.id, program_id, workout_id, original_date, new_date]
-      );
-
-      res.json({ success: true, mode: 'one_off' });
-    }
+      const time = pool.query(`
+        SELECT scheduled_time FROM user_workout_times WHERE user_id = ? AND scheduled_date = ? AND workout_id = ?
+      `, [userId, original_date, workoutId]).rows[0]?.scheduled_time;
+      if (time && original_date !== new_date) {
+        const target = getScheduledForDate(userId, new_date).find(entry => entry.workout_id === workoutId);
+        if (target && !target.scheduled_time) writeWorkoutTime(userId, new_date, workoutId, time);
+        if (target) writeWorkoutTime(userId, original_date, workoutId, null);
+      }
+    });
+    if (permanent) return res.json({ success: true, mode: 'permanent', new_day_number: weekday });
+    res.json({ success: true, mode: 'one_off' });
   } catch (err) {
     console.error('Reschedule error:', err);
     res.status(500).json({ error: 'Server error' });

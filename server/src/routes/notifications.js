@@ -2,6 +2,8 @@ import { Router } from 'express';
 import pool from '../db/pool.js';
 import { authenticateToken, requireRole, requireCoachOwnsClient } from '../middleware/auth.js';
 
+import { localDay } from '../lib/localDay.js';
+
 const router = Router();
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
@@ -41,6 +43,8 @@ function matchesAudience(n, userId) {
 router.get('/active', authenticateToken, (req, res) => {
   try {
     const today = todayIso();
+    const timezone = pool.query('SELECT timezone FROM client_profiles WHERE user_id = ?', [req.user.id]).rows[0]?.timezone;
+    const dailyDate = localDay(req.query.tz, timezone);
     const rows = pool.query(
       `SELECT * FROM in_app_notifications
        WHERE active = 1
@@ -60,10 +64,11 @@ router.get('/active', authenticateToken, (req, res) => {
 
     const out = [];
     for (const n of rows) {
-      if (!isLiveOn(n, today)) continue;
+      const date = n.kind === 'daily_checkin' ? dailyDate : today;
+      if (!isLiveOn(n, date)) continue;
       if (!matchesAudience(n, req.user.id)) continue;
       if (suppressDailyCheckin && n.kind === 'daily_checkin') continue;
-      const occurrence = n.recurrence === 'none' ? null : today;
+      const occurrence = n.recurrence === 'none' ? null : date;
       const read = pool.query(
         `SELECT dismissed_at, completed_at, seen_at FROM notification_reads
          WHERE notification_id = ? AND user_id = ?

@@ -1,6 +1,43 @@
 import pool from '../db/pool.js';
 import { excludeHiddenDrafts } from './member-catalog.js';
 
+export function shiftScheduleDate(date, days) {
+  const target = new Date(date + 'T00:00:00Z');
+  target.setUTCDate(target.getUTCDate() + days);
+  return target.toISOString().slice(0, 10);
+}
+
+export function isScheduleDate(date) {
+  return typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
+    && Number.isFinite(Date.parse(date)) && shiftScheduleDate(date, 0) === date;
+}
+
+export function isWorkoutTime(time) {
+  return typeof time === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time);
+}
+
+export function writeWorkoutTime(userId, date, workoutId, time) {
+  if (time == null) {
+    pool.query('DELETE FROM user_workout_times WHERE user_id = ? AND scheduled_date = ? AND workout_id = ?',
+      [userId, date, workoutId]);
+    return;
+  }
+  pool.query(`
+    INSERT INTO user_workout_times (user_id, scheduled_date, workout_id, scheduled_time)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(user_id, scheduled_date, workout_id) DO UPDATE SET scheduled_time = excluded.scheduled_time
+  `, [userId, date, workoutId, time]);
+}
+
+export function getPendingScheduledWorkouts(userId, date) {
+  const completed = new Set(pool.query(
+    'SELECT workout_id FROM workout_logs WHERE user_id = ? AND date = ? AND completed = 1',
+    [userId, date],
+  ).rows.map(row => row.workout_id));
+  return getScheduledForDate(userId, date).filter(entry => entry.workout_id
+    && !entry.completed && !completed.has(entry.workout_id));
+}
+
 // ─── Default weekday convention ─────────────────────────────────────────
 // Programs carry a raw `day_number` on each workout - in older seeds that's
 // literally "day N after enrollment starts", in newer seeds it matches
@@ -256,7 +293,11 @@ export function getScheduledForDate(userId, date) {
   });
 
   // Combine: filtered defaults + permanently moved in + one-off moved in
-  const allProgram = [...filteredProgram, ...permanentMovedIn, ...oneOffMovedIn];
+  const allProgram = [
+    ...filteredProgram,
+    ...permanentMovedIn.filter(w => !oneOffMovedAway.has(w.workout_id)),
+    ...oneOffMovedIn,
+  ];
 
   // User-added workouts
   const userWorkouts = pool.query(`
@@ -356,10 +397,16 @@ export function getScheduledForDate(userId, date) {
     deduped.push(w);
   }
 
-  // Preserve original source ordering: program, user, block (matches UI expectations).
+  const times = new Map(pool.query(
+    'SELECT workout_id, scheduled_time FROM user_workout_times WHERE user_id = ? AND scheduled_date = ?',
+    [userId, date],
+  ).rows.map(entry => [entry.workout_id, entry.scheduled_time]));
+
+  // Keep the established source order for workouts without a start time.
   return [
     ...deduped.filter(w => w.source === 'program'),
     ...deduped.filter(w => w.source === 'user'),
     ...deduped.filter(w => w.source === 'block'),
-  ];
+  ].map(w => ({ ...w, scheduled_time: times.get(w.workout_id) ?? null }))
+    .sort((a, b) => (a.scheduled_time ?? '24:00').localeCompare(b.scheduled_time ?? '24:00'));
 }

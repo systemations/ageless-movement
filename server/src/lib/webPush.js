@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import webPush from 'web-push';
 import pool from '../db/pool.js';
+import { getPendingScheduledWorkouts } from './workoutSchedule.js';
 
 const PUSH_SUBJECT = 'mailto:admin@handsdan.com';
 const SEND_TIMEOUT_MS = 5000;
@@ -16,7 +17,7 @@ export const pushReminders = {
   daily_checkin: {
     title: 'Daily check-in',
     body: 'Take a moment to log how you’re doing today.',
-    url: '/home',
+    url: '/home?checkin=daily',
   },
   weekly_checkin: {
     title: 'Weekly check-in',
@@ -59,28 +60,50 @@ export function parsePushSubscription(value) {
   return { endpoint: endpoint.href, p256dh, auth };
 }
 
-export function queueReminderPush(userId, kind, localDate) {
+export function workoutReminder(workout) {
+  const base = pushReminders.workout_reminder;
+  if (!workout) return { ...base, body: 'Open your calendar to see your workout schedule.' };
+  const { workout_id, title, scheduled_time } = workout;
+  let body = `${title} is on your schedule today.`;
+  if (scheduled_time) {
+    const [hour, minute] = scheduled_time.split(':').map(Number);
+    const clock = `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${hour < 12 ? 'am' : 'pm'}`;
+    body = `${title} is planned for ${clock}.`;
+  }
+  return { ...base, body, url: `/explore?workout=${workout_id}` };
+}
+
+function workoutContext(workout) {
+  return workout ? JSON.stringify({
+    workout_id: workout.workout_id,
+    title: workout.title,
+    scheduled_date: workout.scheduled_date,
+    scheduled_time: workout.scheduled_time,
+  }) : null;
+}
+
+export function queueReminderPush(userId, kind, occurrence, workout) {
   if (!Object.hasOwn(pushReminders, kind)) return;
   pool.query(`
     INSERT OR IGNORE INTO web_push_deliveries
-      (subscription_id, kind, occurrence, available_at, expires_at)
-    SELECT ps.id, ?, ?, unixepoch(), unixepoch() + 3600
+      (subscription_id, kind, occurrence, available_at, expires_at, workout_context)
+    SELECT ps.id, ?, ?, unixepoch(), unixepoch() + 3600, ?
     FROM web_push_subscriptions ps
     JOIN sessions s ON s.id = ps.session_id AND s.user_id = ps.user_id AND s.revoked_at IS NULL
     WHERE ps.user_id = ?
-  `, [kind, localDate, userId]);
+  `, [kind, occurrence, workoutContext(workout), userId]);
 }
 
-export function queueTestPush(subscriptionId, sessionId) {
+export function queueTestPush(subscriptionId, sessionId, workout) {
   const now = Math.floor(Date.now() / 1000);
   const testId = randomUUID();
   pool.transaction(() => {
     for (const [kind, delay] of [['workout_reminder', 12], ['weekly_checkin', 17]]) {
       pool.query(`
         INSERT OR IGNORE INTO web_push_deliveries
-          (subscription_id, kind, occurrence, is_test, available_at, expires_at)
-        VALUES (?, ?, ?, 1, ?, ?)
-      `, [subscriptionId, kind, testId, now + delay, now + 180]);
+          (subscription_id, kind, occurrence, is_test, available_at, expires_at, workout_context)
+        VALUES (?, ?, ?, 1, ?, ?, ?)
+      `, [subscriptionId, kind, testId, now + delay, now + 180, kind === 'workout_reminder' ? workoutContext(workout) : null]);
     }
   });
   tests.set(testId, {
@@ -123,7 +146,17 @@ async function sendDelivery(job, vapidDetails) {
   // The pool returns no rows for UPDATE. SQLite reports the claim via changes().
   if (pool.query('SELECT changes() AS count').rows[0].count !== 1) return;
 
-  const reminder = pushReminders[job.kind];
+  let workout = job.workout_context ? JSON.parse(job.workout_context) : null;
+  if (!job.is_test && job.kind === 'workout_reminder') {
+    const current = workout && getPendingScheduledWorkouts(job.user_id, workout.scheduled_date)
+      .find(entry => entry.workout_id === workout.workout_id && entry.scheduled_time === workout.scheduled_time);
+    if (!current) {
+      finishDelivery(job.id);
+      return;
+    }
+    workout = current;
+  }
+  const reminder = job.kind === 'workout_reminder' ? workoutReminder(workout) : pushReminders[job.kind];
   const subscription = parsePushSubscription({
     endpoint: job.endpoint, keys: { p256dh: job.p256dh, auth: job.auth },
   });
@@ -141,9 +174,10 @@ async function sendDelivery(job, vapidDetails) {
   }
 
   const title = job.is_test ? `Test: ${reminder.title}` : reminder.title;
+  const body = job.is_test && workout ? `Tap to open ${workout.title} from your calendar.` : reminder.body;
   const tag = `am-${job.kind}-${job.occurrence}`;
   const data = { url: reminder.url, ...(job.is_test ? { testId: job.occurrence, testKind: job.kind } : {}) };
-  const payload = { title, tag, body: reminder.body, ...data };
+  const payload = { title, tag, body, ...data };
   if (job.app_origin) {
     // WebKit can present this even if the service worker is unavailable.
     payload.web_push = 8030;
@@ -151,7 +185,7 @@ async function sendDelivery(job, vapidDetails) {
     payload.notification = {
       title,
       tag,
-      body: reminder.body,
+      body,
       navigate: new URL(reminder.url, job.app_origin).href,
       icon: new URL('/am-logo-192.png', job.app_origin).href,
       data,
@@ -186,7 +220,7 @@ export async function deliverPendingPushes() {
   }
   pool.query('DELETE FROM web_push_deliveries WHERE expires_at <= unixepoch()');
   const jobs = pool.query(`
-    SELECT d.*, ps.endpoint, ps.p256dh, ps.auth, ps.app_origin, cp.reminder_preferences
+    SELECT d.*, ps.user_id, ps.endpoint, ps.p256dh, ps.auth, ps.app_origin, cp.reminder_preferences
     FROM web_push_deliveries d
     JOIN web_push_subscriptions ps ON ps.id = d.subscription_id
     JOIN sessions s ON s.id = ps.session_id AND s.user_id = ps.user_id AND s.revoked_at IS NULL

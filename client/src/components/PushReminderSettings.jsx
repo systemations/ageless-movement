@@ -69,16 +69,21 @@ export default function PushReminderSettings() {
         if (results.every(Boolean)) {
           setMessage('Both test notifications reached this device.');
           setTest(null);
-        } else if (Date.now() >= test.deadline) {
+        } else if (Date.now() >= test.statusAfter) {
+          const status = await request(`test/${test.id}`);
+          if (!active) return;
+          const delivery = status.results
+            ? `Workout: ${status.results.workout_reminder}. Check-in: ${status.results.weekly_checkin}.`
+            : '';
           const received = results.filter(Boolean).length;
-          setMessage(`${received} of 2 tests confirmed on this device.`);
-          setTest(null);
+          setMessage(`${received} of 2 tests confirmed on this device. ${delivery}`.trim());
+          if (Date.now() >= test.deadline) setTest(null);
         }
       } catch {
         if (active) setTest(null);
       }
     };
-    const timer = setInterval(checkReceipts, 2500);
+    const timer = setInterval(checkReceipts, 5000);
     document.addEventListener('visibilitychange', checkReceipts);
     checkReceipts();
     return () => {
@@ -140,7 +145,7 @@ export default function PushReminderSettings() {
         throw new Error('Turn on notifications on this device to send another test.');
       }
       const { testId } = await request('test', { method: 'POST', body: JSON.stringify({ endpoint: subscription.endpoint }) });
-      setTest({ id: testId, deadline: Date.now() + 185000 });
+      setTest({ id: testId, statusAfter: Date.now() + 25000, deadline: Date.now() + 185000 });
       setMessage('Two tests are queued. Check the Home Screen for them in about 20 seconds.');
     } catch (error) {
       setMessage(error.message);

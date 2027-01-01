@@ -2,7 +2,7 @@ import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import pool from '../db/pool.js';
 import { authenticateToken, requireRole } from '../middleware/auth.js';
-import { parsePushSubscription, pushIdentity, queueTestPush } from '../lib/webPush.js';
+import { parsePushSubscription, pushIdentity, queueTestPush, testPushResults } from '../lib/webPush.js';
 
 const router = Router();
 router.use(authenticateToken, requireRole('client'), (req, res, next) => {
@@ -65,8 +65,13 @@ router.post('/test', testLimiter, (req, res) => {
     SELECT id FROM web_push_subscriptions WHERE user_id = ? AND session_id = ? AND endpoint = ?
   `, [req.user.id, req.user.sid, typeof req.body?.endpoint === 'string' ? req.body.endpoint : '']).rows[0];
   if (!subscription) return res.status(409).json({ error: 'Turn on phone notifications on this device first.' });
-  const testId = queueTestPush(subscription.id);
+  const testId = queueTestPush(subscription.id, req.user.sid);
   res.status(202).json({ queued: true, testId });
+});
+
+router.get('/test/:id', (req, res) => {
+  const results = testPushResults(req.params.id, req.user.sid);
+  res.set('Cache-Control', 'no-store').json({ results });
 });
 
 export default router;

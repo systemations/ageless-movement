@@ -1,9 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import webPush from 'web-push';
 import pool from '../db/pool.js';
 
 const PUSH_SUBJECT = 'mailto:admin@handsdan.com';
 const SEND_TIMEOUT_MS = 5000;
 const MAX_ATTEMPTS = 3;
+const tests = new Map();
 
 export const pushReminders = {
   workout_reminder: {
@@ -69,9 +71,9 @@ export function queueReminderPush(userId, kind, localDate) {
   `, [kind, localDate, userId]);
 }
 
-export function queueTestPush(subscriptionId) {
+export function queueTestPush(subscriptionId, sessionId) {
   const now = Math.floor(Date.now() / 1000);
-  const testId = String(now);
+  const testId = randomUUID();
   pool.transaction(() => {
     for (const [kind, delay] of [['workout_reminder', 12], ['weekly_checkin', 17]]) {
       pool.query(`
@@ -81,7 +83,31 @@ export function queueTestPush(subscriptionId) {
       `, [subscriptionId, kind, testId, now + delay, now + 180]);
     }
   });
+  tests.set(testId, {
+    sessionId,
+    expiresAt: now + 240,
+    results: { workout_reminder: 'Queued', weekly_checkin: 'Queued' },
+  });
   return testId;
+}
+
+export function testPushResults(testId, sessionId) {
+  const test = tests.get(testId);
+  return test?.sessionId === sessionId ? test.results : null;
+}
+
+function recordTest(job, result) {
+  const test = job.is_test && tests.get(job.occurrence);
+  if (test) test.results[job.kind] = result;
+}
+
+function providerError(error) {
+  let reason;
+  try { reason = JSON.parse(error.body)?.reason; } catch {}
+  const status = error.statusCode || error.code || 'network error';
+  return typeof reason === 'string' && /^[a-z0-9_-]{1,60}$/i.test(reason)
+    ? `${status} ${reason}`
+    : String(status);
 }
 
 function finishDelivery(id) {
@@ -102,6 +128,7 @@ async function sendDelivery(job, vapidDetails) {
     endpoint: job.endpoint, keys: { p256dh: job.p256dh, auth: job.auth },
   });
   if (!subscription || !reminder) {
+    recordTest(job, 'Invalid subscription');
     finishDelivery(job.id);
     return;
   }
@@ -125,20 +152,27 @@ async function sendDelivery(job, vapidDetails) {
       JSON.stringify(payload),
       { vapidDetails, timeout: SEND_TIMEOUT_MS, TTL: job.is_test ? 90 : 3600 },
     );
+    recordTest(job, 'Accepted by push service');
     finishDelivery(job.id);
   } catch (error) {
     const code = error.statusCode;
+    const result = providerError(error);
+    recordTest(job, `Delivery error: ${result}`);
     if (code === 404 || code === 410) {
       pool.query('DELETE FROM web_push_subscriptions WHERE id = ?', [job.subscription_id]);
       finishDelivery(job.id);
     } else if (job.attempts + 1 >= MAX_ATTEMPTS || (code >= 400 && code < 500 && code !== 429)) {
       finishDelivery(job.id);
-      console.warn('[push] Delivery failed:', code || error.code || 'network error');
+      console.warn('[push] Delivery failed:', result);
     }
   }
 }
 
 export async function deliverPendingPushes() {
+  const now = Math.floor(Date.now() / 1000);
+  for (const [id, test] of tests) {
+    if (test.expiresAt <= now) tests.delete(id);
+  }
   pool.query('DELETE FROM web_push_deliveries WHERE expires_at <= unixepoch()');
   const jobs = pool.query(`
     SELECT d.*, ps.endpoint, ps.p256dh, ps.auth, cp.reminder_preferences

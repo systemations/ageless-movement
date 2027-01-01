@@ -89,13 +89,13 @@ function finishDelivery(id) {
 }
 
 async function sendDelivery(job, vapidDetails) {
-  const claim = pool.query(`
+  pool.query(`
     UPDATE web_push_deliveries
     SET attempts = attempts + 1, available_at = unixepoch() + 60
-    WHERE id = ? AND available_at <= unixepoch()
-    RETURNING attempts
-  `, [job.id]).rows[0];
-  if (!claim) return;
+    WHERE id = ? AND attempts = ? AND available_at <= unixepoch()
+  `, [job.id, job.attempts]);
+  // The pool returns no rows for UPDATE. SQLite reports the claim via changes().
+  if (pool.query('SELECT changes() AS count').rows[0].count !== 1) return;
 
   const reminder = pushReminders[job.kind];
   const subscription = parsePushSubscription({
@@ -131,7 +131,7 @@ async function sendDelivery(job, vapidDetails) {
     if (code === 404 || code === 410) {
       pool.query('DELETE FROM web_push_subscriptions WHERE id = ?', [job.subscription_id]);
       finishDelivery(job.id);
-    } else if (claim.attempts >= MAX_ATTEMPTS || (code >= 400 && code < 500 && code !== 429)) {
+    } else if (job.attempts + 1 >= MAX_ATTEMPTS || (code >= 400 && code < 500 && code !== 429)) {
       finishDelivery(job.id);
       console.warn('[push] Delivery failed:', code || error.code || 'network error');
     }

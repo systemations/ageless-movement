@@ -141,13 +141,12 @@ function withinFireWindow(now, target) {
 
 function deliver(userId, kind, schedule, ymd, inApp, push) {
   pool.transaction(() => {
-    const occurrence = pool.query(`
+    pool.query(`
       INSERT INTO reminder_log (user_id, reminder_kind, fired_local_date, payload_json)
       VALUES (?, ?, ?, ?)
       ON CONFLICT(user_id, reminder_kind, fired_local_date) DO NOTHING
-      RETURNING id
-    `, [userId, kind, ymd, JSON.stringify({ title: schedule.title, body: schedule.body })]).rows[0];
-    if (!occurrence) return;
+    `, [userId, kind, ymd, JSON.stringify({ title: schedule.title, body: schedule.body })]);
+    if (pool.query('SELECT changes() AS count').rows[0].count !== 1) return;
     if (inApp) {
       pool.query(`
         INSERT INTO in_app_notifications

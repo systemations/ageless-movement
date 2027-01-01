@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Component, useEffect, lazy, Suspense } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ModalProvider } from './components/Modal';
@@ -157,6 +157,12 @@ function ProtectedRoute({ children }) {
   );
 }
 
+function WorkoutReminderRoute() {
+  const { workoutId } = useParams();
+  const destination = /^[1-9]\d*$/.test(workoutId) ? `/explore?workout=${workoutId}` : '/home';
+  return <Navigate to={destination} replace />;
+}
+
 // Decides what /onboarding renders depending on auth state:
 //  - Coach → bounce to admin/coach default
 //  - Client with onboarding_complete = 1 → bounce to /home (already done)
@@ -299,6 +305,7 @@ function AppRoutes() {
         <Route path="/home" element={<ProtectedRoute><Home /></ProtectedRoute>} />
         <Route path="/events" element={<ProtectedRoute><Events /></ProtectedRoute>} />
         <Route path="/explore" element={<ProtectedRoute><Explore /></ProtectedRoute>} />
+        <Route path="/workout/:workoutId" element={<ProtectedRoute><WorkoutReminderRoute /></ProtectedRoute>} />
         <Route path="/messages" element={<ProtectedRoute><Messages /></ProtectedRoute>} />
         <Route path="/progress" element={<ProtectedRoute><Progress /></ProtectedRoute>} />
         <Route path="/feedback" element={<ProtectedRoute><FeedbackForm /></ProtectedRoute>} />

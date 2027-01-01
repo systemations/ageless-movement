@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { safeUrl } from '../lib/safeUrl';
 
 // Bottom-sheet style popup for an in-app notification. Three shapes:
@@ -6,6 +7,7 @@ import { safeUrl } from '../lib/safeUrl';
 // - anything with cta_label + cta_url: primary CTA button + Dismiss
 // - plain announcement: just message + OK button
 export default function NotificationPopup({ notification, onDismiss, onCompleteCheckin }) {
+  const navigate = useNavigate();
   const [sleep, setSleep] = useState('');
   const [alcohol, setAlcohol] = useState('');
   const [meditation, setMeditation] = useState('');
@@ -27,7 +29,8 @@ export default function NotificationPopup({ notification, onDismiss, onCompleteC
 
   const handleCta = () => {
     const url = safeUrl(notification.cta_url);
-    if (url) window.open(url, '_blank', 'noopener');
+    if (url?.startsWith('/workout/')) navigate(url);
+    else if (url) window.open(url, '_blank', 'noopener');
     onDismiss();
   };
 

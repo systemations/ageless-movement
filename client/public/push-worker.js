@@ -3,7 +3,9 @@ self.addEventListener('activate', event => event.waitUntil(self.clients.claim())
 
 const reminderPaths = new Set(['/home', '/home?checkin=daily', '/progress?view=checkin']);
 function reminderPath(path) {
-  return reminderPaths.has(path) || (typeof path === 'string' && /^\/explore\?workout=[1-9]\d*$/.test(path))
+  const workout = typeof path === 'string'
+    && (/^\/workout\/[1-9]\d*$/.test(path) || /^\/explore\?workout=[1-9]\d*$/.test(path));
+  return reminderPaths.has(path) || workout
     ? path : '/home';
 }
 
@@ -37,14 +39,17 @@ self.addEventListener('push', event => {
 self.addEventListener('notificationclick', event => {
   event.notification.close();
   event.waitUntil((async () => {
-    const path = event.notification.data?.url;
-    const target = new URL(reminderPath(path), self.location.origin).href;
-    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    const existing = windows.find(client => client.url === target)
-      || windows.find(client => new URL(client.url).origin === self.location.origin);
-    if (existing) {
-      const destination = existing.url === target ? existing : await existing.navigate(target);
-      if (destination) return destination.focus();
+    const target = new URL(reminderPath(event.notification.data?.url), self.location.origin).href;
+    try {
+      const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      const existing = windows.find(client => client.url === target)
+        || windows.find(client => new URL(client.url).origin === self.location.origin);
+      if (existing) {
+        const destination = existing.url === target ? existing : await existing.navigate(target);
+        if (destination) return await destination.focus();
+      }
+    } catch {
+      // A suspended window can reject navigation or focus. Try a fresh one.
     }
     return self.clients.openWindow(target);
   })());

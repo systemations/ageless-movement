@@ -70,7 +70,7 @@ export function workoutReminder(workout) {
     const clock = `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${hour < 12 ? 'am' : 'pm'}`;
     body = `${title} is planned for ${clock}.`;
   }
-  return { ...base, body, url: `/explore?workout=${workout_id}` };
+  return { ...base, body, url: `/workout/${workout_id}` };
 }
 
 function workoutContext(workout) {
@@ -173,7 +173,9 @@ async function sendDelivery(job, vapidDetails) {
     return;
   }
 
-  const title = job.is_test ? `Test: ${reminder.title}` : reminder.title;
+  const title = job.is_test
+    ? (workout ? 'Test: Open scheduled workout' : `Test: ${reminder.title}`)
+    : reminder.title;
   const body = job.is_test && workout ? `Tap to open ${workout.title} from your calendar.` : reminder.body;
   const tag = `am-${job.kind}-${job.occurrence}`;
   const data = { url: reminder.url, ...(job.is_test ? { testId: job.occurrence, testKind: job.kind } : {}) };

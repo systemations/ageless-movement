@@ -753,7 +753,8 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
               id="new-workout-time" type="time" value={scheduleTime}
               onChange={e => setScheduleTime(e.target.value)}
               style={{
-                width: '100%', minHeight: 44, padding: '8px 12px', borderRadius: 10,
+                width: '100%', maxWidth: '100%', minWidth: 0, boxSizing: 'border-box',
+                appearance: 'none', minHeight: 44, padding: '8px 12px', borderRadius: 10,
                 border: '1px solid var(--divider)', background: 'var(--bg-primary)',
                 color: 'var(--text-primary)', fontSize: 16, marginBottom: 16,
               }}

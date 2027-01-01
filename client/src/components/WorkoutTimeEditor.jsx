@@ -81,7 +81,8 @@ export default function WorkoutTimeEditor({ workout, date, onClose, onSaved }) {
           id="workout-start-time" type="time" value={time} disabled={saving}
           onChange={event => setTime(event.target.value)}
           style={{
-            display: 'block', width: '100%', minHeight: 44, padding: '8px 12px', borderRadius: 10,
+            display: 'block', width: '100%', maxWidth: '100%', minWidth: 0, boxSizing: 'border-box',
+            appearance: 'none', minHeight: 44, padding: '8px 12px', borderRadius: 10,
             border: '1px solid var(--divider)', background: 'var(--bg-primary)',
             color: 'var(--text-primary)', fontSize: 16,
           }}

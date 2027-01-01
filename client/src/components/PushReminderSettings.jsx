@@ -1,34 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { isInstalledPhoneApp, registerPushWorker } from '../lib/pushWorker';
 
 function pushKey(publicKey) {
   const base64 = publicKey.replace(/-/g, '+').replace(/_/g, '/');
   return Uint8Array.from(atob(base64), char => char.charCodeAt(0));
-}
-
-async function registerPushWorker() {
-  // Keep the existing subscription scope, and wait for this script before
-  // offering the test. An older worker can turn a newer link into Home.
-  const script = new URL('/push-worker.js?v=2', window.location.origin).href;
-  const registration = await navigator.serviceWorker.register(script, { updateViaCache: 'none' });
-  if (registration.active?.scriptURL === script && registration.active.state === 'activated') return registration;
-  const worker = registration.installing || registration.waiting || registration.active;
-  if (!worker || worker.scriptURL !== script) throw new Error('Could not update the notification service. Reopen the app and try again.');
-  await new Promise((resolve, reject) => {
-    const onStateChange = () => {
-      if (worker.state === 'activated') finish(resolve);
-      if (worker.state === 'redundant') finish(reject, new Error('Could not update the notification service.'));
-    };
-    const finish = (complete, value) => {
-      clearTimeout(timeout);
-      worker.removeEventListener('statechange', onStateChange);
-      complete(value);
-    };
-    const timeout = setTimeout(() => finish(reject, new Error('Notification setup timed out. Reopen the app and try again.')), 15000);
-    worker.addEventListener('statechange', onStateChange);
-    onStateChange();
-  });
-  return registration;
 }
 
 export default function PushReminderSettings() {
@@ -41,7 +17,7 @@ export default function PushReminderSettings() {
   const [permission, setPermission] = useState(() => globalThis.Notification?.permission);
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent)
     || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const needsInstall = ios && !navigator.standalone && !window.matchMedia('(display-mode: standalone)').matches;
+  const needsInstall = ios && !isInstalledPhoneApp();
   const supported = window.isSecureContext && 'serviceWorker' in navigator
     && 'PushManager' in window && 'Notification' in window;
 
@@ -93,19 +69,23 @@ export default function PushReminderSettings() {
             || visible.some(notification => notification.data?.testId === test.id && notification.data?.testKind === kind);
         }));
         if (!active) return;
-        if (results.every(Boolean)) {
-          setMessage('Both test notifications reached this device.');
+        if (Date.now() < test.statusAfter && !results.every(Boolean)) return;
+        const status = await request(`test/${test.id}`);
+        if (!active) return;
+        const kinds = ['workout_reminder', 'weekly_checkin'];
+        const directOpens = (status.links ?? []).filter(link => link.opened_via === 'notification').length;
+        const opened = (status.links ?? []).filter(link => link.opened_via).length;
+        const accepted = kinds.filter(kind => status.results?.[kind] === 'Accepted by push service').length;
+        const received = results.filter(Boolean).length;
+        if (opened === 2) {
+          setMessage(`${directOpens} of 2 alerts opened directly.`);
           setTest(null);
-        } else if (Date.now() >= test.statusAfter) {
-          const status = await request(`test/${test.id}`);
-          if (!active) return;
-          const delivery = status.results
-            ? `Workout: ${status.results.workout_reminder}. Check-in: ${status.results.weekly_checkin}.`
-            : '';
-          const received = results.filter(Boolean).length;
-          setMessage(`${received} of 2 tests confirmed on this device. ${delivery}`.trim());
-          if (Date.now() >= test.deadline) setTest(null);
+        } else if (accepted === 2 || received === 2) {
+          setMessage(received === 2 ? 'Both test alerts reached this phone.' : 'Both test alerts were sent.');
+        } else if (status.results) {
+          setMessage(`Workout: ${status.results.workout_reminder}. Check-in: ${status.results.weekly_checkin}.`);
         }
+        if (Date.now() >= test.deadline) setTest(null);
       } catch {
         if (active) setTest(null);
       }
@@ -173,7 +153,7 @@ export default function PushReminderSettings() {
       }
       const { testId } = await request('test', { method: 'POST', body: JSON.stringify({ endpoint: subscription.endpoint }) });
       setTest({ id: testId, statusAfter: Date.now() + 25000, deadline: Date.now() + 185000 });
-      setMessage('Two tests are queued. Check the Home Screen for them in about 20 seconds.');
+      setMessage('Test alerts queued.');
     } catch (error) {
       setMessage(error.message);
     } finally {

@@ -1622,6 +1622,27 @@ const MIGRATIONS = [
       }
     }),
   },
+  {
+    name: '2027-01-01-push-reminder-links',
+    up: () => pool.transaction(() => {
+      pool.query(`
+        CREATE TABLE IF NOT EXISTS web_push_reminder_links (
+          id TEXT PRIMARY KEY,
+          subscription_id INTEGER NOT NULL REFERENCES web_push_subscriptions(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL,
+          occurrence TEXT NOT NULL,
+          is_test INTEGER NOT NULL DEFAULT 0,
+          body TEXT NOT NULL,
+          destination TEXT NOT NULL,
+          expires_at INTEGER NOT NULL,
+          delivered_at INTEGER,
+          opened_via TEXT,
+          UNIQUE (subscription_id, kind, occurrence, is_test)
+        )
+      `);
+      pool.query('CREATE INDEX IF NOT EXISTS idx_push_reminder_expiry ON web_push_reminder_links(expires_at)');
+    }),
+  },
 ];
 
 export function runMigrations() {

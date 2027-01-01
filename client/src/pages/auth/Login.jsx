@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { isReminderLink } from '../../lib/reminderLinks';
 
 // Login for returning users - clients AND coaches. Role on the account
 // decides where they land post-login. No more "are you a client or a
@@ -13,6 +14,7 @@ export default function Login() {
   const [loading, setLoading] = useState(false);
   const { login } = useAuth();
   const navigate = useNavigate();
+  const { state } = useLocation();
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -28,7 +30,7 @@ export default function Login() {
         const isNarrow = window.matchMedia('(max-width: 768px)').matches;
         navigate(isNarrow ? '/coach/home' : '/admin');
       } else {
-        navigate('/home');
+        navigate(isReminderLink(state?.reminderReturn) ? state.reminderReturn : '/home', { replace: Boolean(state?.reminderReturn) });
       }
     } catch (err) {
       setError(err.message);

@@ -11,17 +11,17 @@ const tests = new Map();
 export const pushReminders = {
   workout_reminder: {
     title: 'Workout reminder',
-    body: 'You have a workout scheduled today.',
+    body: 'Check your calendar.',
     url: '/home',
   },
   daily_checkin: {
     title: 'Daily check-in',
-    body: 'Take a moment to log how you’re doing today.',
+    body: '',
     url: '/home?checkin=daily',
   },
   weekly_checkin: {
     title: 'Weekly check-in',
-    body: 'Take a moment to record your progress for the week.',
+    body: '',
     url: '/progress?view=checkin',
   },
 };
@@ -62,13 +62,13 @@ export function parsePushSubscription(value) {
 
 export function workoutReminder(workout) {
   const base = pushReminders.workout_reminder;
-  if (!workout) return { ...base, body: 'Open your calendar to see your workout schedule.' };
+  if (!workout) return base;
   const { workout_id, title, scheduled_time } = workout;
-  let body = `${title} is on your schedule today.`;
+  let body = title.replace(/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun):\s*/i, '');
   if (scheduled_time) {
     const [hour, minute] = scheduled_time.split(':').map(Number);
     const clock = `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${hour < 12 ? 'am' : 'pm'}`;
-    body = `${title} is planned for ${clock}.`;
+    body = `${body} · ${clock}`;
   }
   return { ...base, body, url: `/workout/${workout_id}` };
 }
@@ -117,6 +117,21 @@ export function queueTestPush(subscriptionId, sessionId, workout) {
 export function testPushResults(testId, sessionId) {
   const test = tests.get(testId);
   return test?.sessionId === sessionId ? test.results : null;
+}
+
+function makeReminderLink(job, reminder) {
+  const expiresAt = Math.floor(Date.now() / 1000) + (job.is_test ? 900 : 86_400);
+  const identity = [job.subscription_id, job.kind, job.occurrence, job.is_test];
+  pool.query(`
+    INSERT INTO web_push_reminder_links
+      (id, subscription_id, kind, occurrence, is_test, body, destination, expires_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(subscription_id, kind, occurrence, is_test) DO NOTHING
+  `, [randomUUID(), ...identity, reminder.body, reminder.url, expiresAt]);
+  return pool.query(`
+    SELECT id FROM web_push_reminder_links
+    WHERE subscription_id = ? AND kind = ? AND occurrence = ? AND is_test = ?
+  `, identity).rows[0].id;
 }
 
 function recordTest(job, result) {
@@ -173,22 +188,21 @@ async function sendDelivery(job, vapidDetails) {
     return;
   }
 
-  const title = job.is_test
-    ? (workout ? 'Test: Open scheduled workout' : `Test: ${reminder.title}`)
-    : reminder.title;
-  const body = job.is_test && workout ? `Tap to open ${workout.title} from your calendar.` : reminder.body;
-  const tag = `am-${job.kind}-${job.occurrence}`;
-  const data = { url: reminder.url, ...(job.is_test ? { testId: job.occurrence, testKind: job.kind } : {}) };
-  const payload = { title, tag, body, ...data };
+  const title = job.is_test ? `Test: ${reminder.title}` : reminder.title;
+  const linkId = makeReminderLink(job, reminder);
+  const path = `/reminders/open/${linkId}`;
+  const tag = `am-reminder-${linkId}`;
+  const data = { url: path, ...(job.is_test ? { testId: job.occurrence, testKind: job.kind } : {}) };
+  const payload = { title, tag, body: reminder.body, ...data };
   if (job.app_origin) {
-    // WebKit can present this even if the service worker is unavailable.
+    // Give WebKit the navigation target directly for real and test alerts.
+    // Legacy browsers read the same target through the worker.
     payload.web_push = 8030;
-    payload.mutable = Boolean(job.is_test);
     payload.notification = {
       title,
       tag,
-      body,
-      navigate: new URL(reminder.url, job.app_origin).href,
+      body: reminder.body,
+      navigate: new URL(path, job.app_origin).href,
       icon: new URL('/am-logo-192.png', job.app_origin).href,
       data,
     };
@@ -199,6 +213,7 @@ async function sendDelivery(job, vapidDetails) {
       JSON.stringify(payload),
       { vapidDetails, timeout: SEND_TIMEOUT_MS, TTL: job.is_test ? 180 : 3600, urgency: job.is_test ? 'high' : 'normal' },
     );
+    pool.query('UPDATE web_push_reminder_links SET delivered_at = unixepoch() WHERE id = ?', [linkId]);
     recordTest(job, 'Accepted by push service');
     finishDelivery(job.id);
   } catch (error) {
@@ -221,6 +236,7 @@ export async function deliverPendingPushes() {
     if (test.expiresAt <= now) tests.delete(id);
   }
   pool.query('DELETE FROM web_push_deliveries WHERE expires_at <= unixepoch()');
+  pool.query('DELETE FROM web_push_reminder_links WHERE expires_at <= unixepoch()');
   const jobs = pool.query(`
     SELECT d.*, ps.user_id, ps.endpoint, ps.p256dh, ps.auth, ps.app_origin, cp.reminder_preferences
     FROM web_push_deliveries d

@@ -52,6 +52,8 @@ class RouteErrorBoundary extends Component {
 import BottomNav from './components/BottomNav';
 import InstallPrompt from './components/InstallPrompt';
 import ConsentGate from './components/ConsentGate';
+import PhoneReminderLinks, { OpenPhoneReminder } from './components/PhoneReminderLinks';
+import { isReminderLink } from './lib/reminderLinks';
 import Login from './pages/auth/Login';
 import Register from './pages/auth/Register';
 import ForgotPassword from './pages/auth/ForgotPassword';
@@ -134,7 +136,10 @@ function ProtectedRoute({ children }) {
       </div>
     );
   }
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) {
+    const state = isReminderLink(location.pathname) ? { reminderReturn: location.pathname } : undefined;
+    return <Navigate to="/login" state={state} replace />;
+  }
   // Slim-signup gate: a logged-in client whose onboarding never
   // finalised gets bounced to /onboarding regardless of which URL they
   // typed. The questionnaire's finalize endpoint flips this flag and
@@ -159,8 +164,9 @@ function ProtectedRoute({ children }) {
 
 function WorkoutReminderRoute() {
   const { workoutId } = useParams();
+  const { state } = useLocation();
   const destination = /^[1-9]\d*$/.test(workoutId) ? `/explore?workout=${workoutId}` : '/home';
-  return <Navigate to={destination} replace />;
+  return <Navigate to={destination} state={state} replace />;
 }
 
 // Decides what /onboarding renders depending on auth state:
@@ -257,6 +263,9 @@ function AppRoutes() {
     ? (isNarrow ? '/coach/home' : '/admin')
     : '/home';
 
+  const reminderReturn = user?.role === 'client' && isReminderLink(location.state?.reminderReturn)
+    ? location.state.reminderReturn : null;
+
   return (
     <div className="app-shell">
       {user && location.state?.fromBottomNav && !location.search && (
@@ -282,7 +291,7 @@ function AppRoutes() {
         {/* /welcome/role redirect - role picker removed. Login handles
             coach-vs-client routing via the role on the account. */}
         <Route path="/welcome/role" element={<Navigate to="/onboarding" replace />} />
-        <Route path="/login" element={user ? <Navigate to={defaultRoute} replace /> : <Login />} />
+        <Route path="/login" element={user ? <Navigate to={reminderReturn || defaultRoute} replace /> : <Login />} />
         <Route path="/register" element={user ? <Navigate to={defaultRoute} replace /> : <Register />} />
         <Route path="/forgot-password" element={user ? <Navigate to={defaultRoute} replace /> : <ForgotPassword />} />
         {/* Reset link works regardless of auth state - the token is what
@@ -303,6 +312,7 @@ function AppRoutes() {
 
         {/* Client Routes */}
         <Route path="/home" element={<ProtectedRoute><Home /></ProtectedRoute>} />
+        <Route path="/reminders/open/:id" element={<ProtectedRoute><OpenPhoneReminder /></ProtectedRoute>} />
         <Route path="/events" element={<ProtectedRoute><Events /></ProtectedRoute>} />
         <Route path="/explore" element={<ProtectedRoute><Explore /></ProtectedRoute>} />
         <Route path="/workout/:workoutId" element={<ProtectedRoute><WorkoutReminderRoute /></ProtectedRoute>} />
@@ -346,6 +356,7 @@ function AppRoutes() {
         && location.pathname !== '/login'
         && location.pathname !== '/register'
         && <BottomNav />}
+      {user?.role === 'client' && <PhoneReminderLinks key={user.id} />}
       {user && <InstallPrompt />}
       {user && <ConsentGate />}
     </div>

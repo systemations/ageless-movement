@@ -90,9 +90,43 @@ router.post('/test', testLimiter, (req, res) => {
   res.status(202).json({ queued: true, testId });
 });
 
+const reminderLinkId = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+
+const reminderLinksForSession = `
+  FROM web_push_reminder_links r
+  JOIN web_push_subscriptions ps ON ps.id = r.subscription_id
+  WHERE ps.user_id = ? AND ps.session_id = ? AND r.expires_at > unixepoch()
+`;
+
+router.get('/reminders', (req, res) => {
+  const rows = pool.query(`
+    SELECT r.id, r.body, r.kind
+    ${reminderLinksForSession}
+      AND r.delivered_at >= unixepoch() - 1800 AND r.opened_via IS NULL
+    ORDER BY r.delivered_at DESC LIMIT 3
+  `, [req.user.id, req.user.sid]).rows;
+  res.set('Cache-Control', 'no-store').json({ reminders: rows });
+});
+
+router.post('/reminders/:id', (req, res) => {
+  if (!reminderLinkId.test(req.params.id)) return res.status(404).json({ error: 'Reminder expired.' });
+  const reminder = pool.query(`
+    SELECT r.id, r.destination
+    ${reminderLinksForSession} AND r.id = ?
+  `, [req.user.id, req.user.sid, req.params.id]).rows[0];
+  if (!reminder) return res.status(404).json({ error: 'Reminder expired.' });
+  const source = req.body?.source === 'app' ? 'app' : 'notification';
+  pool.query('UPDATE web_push_reminder_links SET opened_via = COALESCE(opened_via, ?) WHERE id = ?', [source, reminder.id]);
+  res.set('Cache-Control', 'no-store').json({ destination: reminder.destination });
+});
+
 router.get('/test/:id', (req, res) => {
   const results = testPushResults(req.params.id, req.user.sid);
-  res.set('Cache-Control', 'no-store').json({ results });
+  const links = pool.query(`
+    SELECT r.kind, r.id, r.opened_via
+    ${reminderLinksForSession} AND r.is_test = 1 AND r.occurrence = ?
+  `, [req.user.id, req.user.sid, req.params.id]).rows;
+  res.set('Cache-Control', 'no-store').json({ results, links });
 });
 
 export default router;

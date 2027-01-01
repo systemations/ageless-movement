@@ -1508,6 +1508,42 @@ const MIGRATIONS = [
       `);
     },
   },
+  {
+    name: '2027-01-01-web-push-reminders',
+    up: () => pool.transaction(() => {
+      pool.query(`
+        CREATE TABLE IF NOT EXISTS web_push_identity (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          public_key TEXT NOT NULL,
+          private_key TEXT NOT NULL
+        )
+      `);
+      pool.query(`
+        CREATE TABLE IF NOT EXISTS web_push_subscriptions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+          endpoint TEXT NOT NULL UNIQUE,
+          p256dh TEXT NOT NULL,
+          auth TEXT NOT NULL
+        )
+      `);
+      pool.query('CREATE INDEX IF NOT EXISTS web_push_subscriptions_user ON web_push_subscriptions (user_id, session_id)');
+      pool.query(`
+        CREATE TABLE IF NOT EXISTS web_push_deliveries (
+          id INTEGER PRIMARY KEY,
+          subscription_id INTEGER NOT NULL REFERENCES web_push_subscriptions(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL,
+          occurrence TEXT NOT NULL,
+          is_test INTEGER NOT NULL DEFAULT 0,
+          available_at INTEGER NOT NULL,
+          expires_at INTEGER NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          UNIQUE (subscription_id, kind, occurrence, is_test)
+        )
+      `);
+    }),
+  },
 ];
 
 export function runMigrations() {

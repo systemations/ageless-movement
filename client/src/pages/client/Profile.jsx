@@ -1,3 +1,4 @@
+import PushReminderSettings from '../../components/PushReminderSettings';
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
@@ -195,17 +196,15 @@ export default function Profile({ onBack }) {
           <h1 style={{ fontSize: 18, fontWeight: 700 }}>Reminders</h1>
         </div>
 
-        <p style={{ fontSize: 12, color: 'var(--text-tertiary)', marginBottom: 16 }}>
-          Choose which notifications and check-ins you'd like to receive.
-        </p>
+        <PushReminderSettings />
 
         {[
           { key: 'water_intake',       label: 'Water Intake',        desc: 'Show the water tracker on Home', icon: '💧' },
           { key: 'meal_logging',       label: 'Meal Logging',        desc: 'Show today\'s meals on Home', icon: '🍖' },
-          { key: 'daily_checkin',      label: 'Daily Check-in',      desc: 'Pop-up to log sleep, energy, soreness & mood', icon: '📋' },
-          { key: 'weekly_checkin',     label: 'Weekly Check-in',     desc: 'Sunday 10am notification to submit progress photos', icon: '📊' },
+          { key: 'daily_checkin',      label: 'Daily Check-in',      desc: 'Daily check-in on Home and a 6 pm phone reminder', icon: '📋' },
+          { key: 'weekly_checkin',     label: 'Weekly Check-in',     desc: 'Sunday at 10 am if you haven’t checked in', icon: '📊' },
           { key: 'supplement_reminder',label: 'Supplement Reminder', desc: 'Daily reminder to take your supplements', icon: '💊' },
-          { key: 'workout_reminder',   label: 'Workout Reminders',   desc: 'Allow your coach to send a nudge on workout days', icon: '🏋️' },
+          { key: 'workout_reminder',   label: 'Workout Reminders',   desc: '7:30 am on days with a scheduled workout', icon: '🏋️' },
           // Synthetic "reminder" - lives on client_profiles.onboarding_checklist_dismissed_at
           // rather than reminder_preferences JSON, so it gets its own toggle handler below.
           // Hidden when the checklist is already fully done (auto-hides anyway).
@@ -222,7 +221,7 @@ export default function Profile({ onBack }) {
                 <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>{desc}</p>
               </div>
             </div>
-            <button onClick={() => toggleReminder(key)} style={{
+            <button type="button" role="switch" aria-label={label} aria-checked={isOn(key)} onClick={() => toggleReminder(key)} style={{
               width: 44, height: 24, borderRadius: 12, border: 'none', cursor: 'pointer', position: 'relative',
               background: isOn(key) ? 'var(--accent-mint)' : 'var(--divider)', transition: 'background 0.2s',
               flexShrink: 0, marginLeft: 12,

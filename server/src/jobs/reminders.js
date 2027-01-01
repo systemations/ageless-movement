@@ -1,23 +1,13 @@
-// Reminder scheduler. Ticks every minute, walks every opted-in client,
-// and fires any reminder kind whose target moment matches the user's
-// current local time. The actual "delivery" today is just an in-app
-// notifications row + a reminder_log entry for idempotency. Once we
-// wrap with Capacitor and have native push tokens, deliver() picks up
-// extra branches (APNs / FCM dispatch) without changing the rest of
-// this file.
-//
-// Why local-time matching instead of pre-computed UTC due_at: makes
-// timezone changes (travel) self-correcting and removes any need for
-// daylight-savings recalculation. Trade-off is the runner has to walk
-// every opted-in user every minute, but with O(100s) of clients this
-// is well within budget.
-
+// Match reminders to the client’s local schedule. Record each occurrence
+// atomically with its in-app notification and any queued phone deliveries.
 import pool from '../db/pool.js';
 import { isBetaMode } from '../lib/settings.js';
+import { getScheduledForDate } from '../lib/workoutSchedule.js';
+import { deliverPendingPushes, queueReminderPush } from '../lib/webPush.js';
 
-const POLL_INTERVAL_MS = 60 * 1000;       // 1 minute
-const TICK_WINDOW_MIN  = 5;               // accept a fire up to N min late
-const DEFAULT_TIMEZONE = 'Europe/Dublin'; // Dan-friendly fallback
+const POLL_INTERVAL_MS = 60 * 1000;
+const TICK_WINDOW_MIN = 5;
+const DEFAULT_TIMEZONE = 'Europe/Dublin';
 
 // ---- Beta checklist reminder -------------------------------------------
 // A personalised DM dropped into each beta tester's team inbox, nudging them
@@ -65,16 +55,25 @@ const SCHEDULE = {
     title: 'Time for your weekly check-in',
     body: 'Take 2 minutes to log how the week went so we can see your trend.',
     cta_label: 'Open check-in',
-    cta_url: '/progress',
-    // Skip the Sunday nudge if they've already checked in since the previous
-    // Sunday (i.e. they checked in early - the reminder resets to next week).
-    skipIf: (userId) => {
-      const row = pool.query(
-        "SELECT 1 FROM checkins WHERE user_id = ? AND date >= date('now', 'weekday 0', '-7 days') LIMIT 1",
-        [userId],
-      ).rows[0];
-      return !!row;
-    },
+    cta_url: '/progress?view=checkin',
+    skipIf: (userId, ymd) => !!pool.query(
+      "SELECT 1 FROM checkins WHERE user_id = ? AND date BETWEEN date(?, '-6 days') AND ? LIMIT 1",
+      [userId, ymd, ymd],
+    ).rows[0],
+  },
+  daily_checkin: {
+    weekday: '*',
+    hour: 18, minute: 0,
+    pushOnly: true,
+    skipIf: (userId, ymd) => !!pool.query(`
+      SELECT 1 FROM habit_entries WHERE user_id = ? AND date = ?
+      UNION ALL
+      SELECT 1 FROM notification_reads nr
+      JOIN in_app_notifications n ON n.id = nr.notification_id AND n.kind = 'daily_checkin'
+      WHERE nr.user_id = ? AND nr.occurrence_date = ?
+        AND (nr.dismissed_at IS NOT NULL OR nr.completed_at IS NOT NULL)
+      LIMIT 1
+    `, [userId, ymd, userId, ymd]).rows[0],
   },
   supplement_reminder: {
     weekday: '*',
@@ -91,22 +90,35 @@ const SCHEDULE = {
     body: 'Your training is ready - hit it before the day gets busy.',
     cta_label: 'Open today',
     cta_url: '/home',
+    skipIf: (userId, ymd) => {
+      const completed = new Set(pool.query(
+        'SELECT workout_id FROM workout_logs WHERE user_id = ? AND date = ? AND completed = 1',
+        [userId, ymd],
+      ).rows.map(row => row.workout_id));
+      return !getScheduledForDate(userId, ymd).some(
+        entry => entry.workout_id && !entry.completed && !completed.has(entry.workout_id),
+      );
+    },
   },
 };
 
 // Returns { weekday: 1-7, hour, minute, ymd } for "now" in `tz`.
 // 'en-CA' locale gives ISO-style YYYY-MM-DD without juggling parts.
-function nowInTz(tz) {
-  const fmt = new Intl.DateTimeFormat('en-CA', {
-    timeZone: tz,
+function nowInTz(timeZone, now = new Date()) {
+  const options = {
+    timeZone,
     weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hour12: false,
-  });
-  const parts = fmt.formatToParts(new Date());
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  };
+  let formatter;
+  try { formatter = new Intl.DateTimeFormat('en-CA', options); }
+  catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    formatter = new Intl.DateTimeFormat('en-CA', { ...options, timeZone: DEFAULT_TIMEZONE });
+  }
+  const parts = formatter.formatToParts(now);
   const get = (t) => parts.find(p => p.type === t)?.value;
-  // 'en-CA' formatToParts returns hour as "00".."24" with hour12:false;
-  // convert "24" back to 0 for sane wall-clock matching.
-  const hour = parseInt(get('hour'), 10) % 24;
+  const hour = parseInt(get('hour'), 10);
   const minute = parseInt(get('minute'), 10);
   const wdMap = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 };
   return {
@@ -127,62 +139,58 @@ function withinFireWindow(now, target) {
   return delta >= 0 && delta <= TICK_WINDOW_MIN;
 }
 
-// Fire a single reminder. Idempotent via the UNIQUE(user, kind, date)
-// constraint on reminder_log - a duplicate insert throws and we skip
-// the in-app notification step.
-function deliver(userId, kind, schedule, ymd) {
-  try {
-    pool.query(
-      `INSERT INTO reminder_log (user_id, reminder_kind, fired_local_date, payload_json)
-       VALUES (?, ?, ?, ?)`,
-      [userId, kind, ymd, JSON.stringify({ title: schedule.title, body: schedule.body })],
-    );
-  } catch (err) {
-    // SQLITE_CONSTRAINT_UNIQUE means we already fired today - swallow.
-    if (/UNIQUE/i.test(err.message || '')) return false;
-    throw err;
-  }
-  // Per-user in-app notification row so the existing /api/notifications/active
-  // endpoint surfaces the reminder when the client next opens the app.
-  // 'custom' kind keeps this distinct from coach broadcasts.
-  pool.query(
-    `INSERT INTO in_app_notifications
-       (kind, title, body, cta_label, cta_url, audience, audience_user_id, recurrence, active)
-     VALUES ('custom', ?, ?, ?, ?, 'user', ?, 'none', 1)`,
-    [schedule.title, schedule.body, schedule.cta_label, schedule.cta_url, userId],
-  );
-  console.log(`[reminders] fired ${kind} for user ${userId} (${ymd})`);
-  return true;
+function deliver(userId, kind, schedule, ymd, inApp, push) {
+  pool.transaction(() => {
+    const occurrence = pool.query(`
+      INSERT INTO reminder_log (user_id, reminder_kind, fired_local_date, payload_json)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(user_id, reminder_kind, fired_local_date) DO NOTHING
+      RETURNING id
+    `, [userId, kind, ymd, JSON.stringify({ title: schedule.title, body: schedule.body })]).rows[0];
+    if (!occurrence) return;
+    if (inApp) {
+      pool.query(`
+        INSERT INTO in_app_notifications
+          (kind, title, body, cta_label, cta_url, audience, audience_user_id, recurrence, active)
+        VALUES ('custom', ?, ?, ?, ?, 'user', ?, 'none', 1)
+      `, [schedule.title, schedule.body, schedule.cta_label, schedule.cta_url, userId]);
+    }
+    if (push) queueReminderPush(userId, kind, ymd);
+  });
 }
 
-export function runReminderTick() {
-  // Pull everyone with at least one preferences blob. Empty / null is
-  // skipped early so we don't burn cycles on coaches or stub accounts.
-  const profiles = pool.query(
-    `SELECT cp.user_id, cp.reminder_preferences, cp.timezone
-       FROM client_profiles cp
-       JOIN users u ON u.id = cp.user_id
-      WHERE u.role = 'client'
-        AND (cp.reminder_preferences IS NOT NULL AND cp.reminder_preferences != '{}')`,
-  ).rows;
+export function runReminderTick(nowUtc = new Date()) {
+  const profiles = pool.query(`
+    SELECT cp.user_id, cp.reminder_preferences, cp.timezone,
+      EXISTS (
+        SELECT 1 FROM web_push_subscriptions ps
+        JOIN sessions s ON s.id = ps.session_id AND s.user_id = ps.user_id AND s.revoked_at IS NULL
+        WHERE ps.user_id = cp.user_id
+      ) AS has_push
+    FROM client_profiles cp
+    JOIN users u ON u.id = cp.user_id
+    WHERE u.role = 'client' AND COALESCE(cp.status, 'active') = 'active'
+  `).rows;
 
-  for (const p of profiles) {
+  for (const profile of profiles) {
+    const { user_id: userId, reminder_preferences, has_push: hasPush } = profile;
     let prefs;
-    try { prefs = JSON.parse(p.reminder_preferences); }
+    try { prefs = JSON.parse(reminder_preferences) || {}; }
     catch { continue; }
-    const tz = p.timezone || DEFAULT_TIMEZONE;
-    const now = nowInTz(tz);
-    if (!now.weekday) continue;
+    const local = nowInTz(profile.timezone || DEFAULT_TIMEZONE, nowUtc);
 
     for (const [kind, schedule] of Object.entries(SCHEDULE)) {
-      if (!prefs[kind]) continue;
-      if (schedule.weekday !== '*' && schedule.weekday !== now.weekday) continue;
-      if (!withinFireWindow(now, schedule)) continue;
-      if (schedule.skipIf && schedule.skipIf(p.user_id)) continue;
+      const inApp = !schedule.pushOnly && prefs[kind] === true;
+      const push = hasPush && kind !== 'supplement_reminder' && prefs[kind] !== false;
+      if (!inApp && !push) continue;
+      if (schedule.weekday !== '*' && schedule.weekday !== local.weekday) continue;
+      if (!withinFireWindow(local, schedule)) continue;
       try {
-        deliver(p.user_id, kind, schedule, now.ymd);
-      } catch (err) {
-        console.error(`[reminders] deliver ${kind} for user ${p.user_id} failed:`, err);
+        if (!schedule.skipIf?.(userId, local.ymd)) {
+          deliver(userId, kind, schedule, local.ymd, inApp, push);
+        }
+      } catch (error) {
+        console.error(`[reminders] ${kind} delivery failed for user ${userId}:`, error.message);
       }
     }
   }
@@ -253,7 +261,12 @@ export function runBetaChecklistTick() {
 export function startReminderJobRunner() {
   // First run fires 5s after boot to catch any minute we just missed
   // while the server was restarting. Then every POLL_INTERVAL_MS.
-  const tick = () => { runReminderTick(); runBetaChecklistTick(); };
+  const tick = () => {
+    try { runReminderTick(); runBetaChecklistTick(); }
+    catch (error) { console.error('[reminders] Scheduler failed:', error.message); }
+  };
+  const sendPushes = () => deliverPendingPushes().catch(error => console.error('[push] Delivery queue failed:', error.message));
+  setInterval(sendPushes, 5000);
   setTimeout(tick, 5000);
   setInterval(tick, POLL_INTERVAL_MS);
 }

@@ -1,0 +1,148 @@
+import { useEffect, useState } from 'react';
+import { useAuth } from '../context/AuthContext';
+
+function pushKey(publicKey) {
+  const base64 = publicKey.replace(/-/g, '+').replace(/_/g, '/');
+  return Uint8Array.from(atob(base64), char => char.charCodeAt(0));
+}
+
+export default function PushReminderSettings() {
+  const { token } = useAuth();
+  const [setup, setSetup] = useState(null);
+  const [enabled, setEnabled] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [permission, setPermission] = useState(() => globalThis.Notification?.permission);
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const needsInstall = ios && !navigator.standalone && !window.matchMedia('(display-mode: standalone)').matches;
+  const supported = window.isSecureContext && 'serviceWorker' in navigator
+    && 'PushManager' in window && 'Notification' in window;
+
+  const request = async (path, options = {}) => {
+    const res = await fetch(`/api/push/${path}`, {
+      ...options,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      },
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Phone notifications are temporarily unavailable.');
+    return data;
+  };
+
+  useEffect(() => {
+    if (!token || needsInstall || !supported) return;
+    let cancelled = false;
+    const checkPermission = () => setPermission(Notification.permission);
+    window.addEventListener('focus', checkPermission);
+    Promise.all([
+      navigator.serviceWorker.register('/push-worker.js').then(() => navigator.serviceWorker.ready),
+      request('config'),
+    ]).then(async ([registration, config]) => {
+      const subscription = await registration.pushManager.getSubscription();
+      if (cancelled) return;
+      setEnabled(Boolean(subscription && config.enabled));
+      setSetup({ registration, publicKey: pushKey(config.publicKey) });
+    }).catch(error => {
+      if (!cancelled) setMessage(error.message);
+    });
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', checkPermission);
+    };
+  }, [token, needsInstall, supported]);
+
+  const turnOn = async () => {
+    setBusy(true);
+    setMessage('');
+    try {
+      // Call subscribe directly in the click handler to preserve iOS user activation.
+      const subscription = await setup.registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: setup.publicKey,
+      });
+      await request('subscription', {
+        method: 'PUT',
+        body: JSON.stringify({
+          subscription,
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        }),
+      });
+      setEnabled(true);
+    } catch (error) {
+      setMessage(Notification.permission === 'denied'
+        ? 'To allow notifications, open this app’s notification settings on your device.'
+        : (error.message || 'Could not turn on phone notifications.'));
+    } finally {
+      setPermission(Notification.permission);
+      setBusy(false);
+    }
+  };
+
+  const turnOff = async () => {
+    setBusy(true);
+    setMessage('');
+    try {
+      await request('subscription', { method: 'DELETE' });
+      setEnabled(false);
+      const subscription = await setup.registration.pushManager.getSubscription();
+      if (subscription) await subscription.unsubscribe();
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sendTest = async () => {
+    setBusy(true);
+    setMessage('');
+    try {
+      const subscription = await setup.registration.pushManager.getSubscription();
+      if (!subscription) {
+        setEnabled(false);
+        throw new Error('Turn on notifications on this device to send another test.');
+      }
+      await request('test', { method: 'POST', body: JSON.stringify({ endpoint: subscription.endpoint }) });
+      setMessage('Two test notifications are queued. Go to the Home Screen and look for them in about 20 seconds.');
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const available = !needsInstall && supported;
+  return (
+    <section className="card" style={{ marginBottom: 12 }}>
+      <h2 style={{ fontSize: 16, marginBottom: 6 }}>Phone notifications</h2>
+      <p style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 12 }}>
+        {needsInstall
+          ? 'Open Ageless Movement from your iPhone Home Screen to turn on notifications.'
+          : !supported
+            ? 'Phone notifications are unavailable in this browser.'
+            : 'Get workout and check-in reminders on this device.'}
+      </p>
+      {available && permission === 'denied' && (
+        <p style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+          Notifications are blocked in your device settings.
+        </p>
+      )}
+      {available && setup && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          {enabled ? (
+            <>
+              <button type="button" className="btn-secondary" disabled={busy} onClick={turnOff}>Turn off</button>
+              <button type="button" className="btn-primary" disabled={busy || permission === 'denied'} onClick={sendTest}>Send test notifications</button>
+            </>
+          ) : (
+            <button type="button" className="btn-primary" disabled={busy || permission === 'denied'} onClick={turnOn}>Turn on notifications</button>
+          )}
+        </div>
+      )}
+      {message && <p role="status" style={{ fontSize: 13, marginTop: 10 }}>{message}</p>}
+    </section>
+  );
+}

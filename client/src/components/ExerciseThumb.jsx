@@ -110,7 +110,7 @@ export default function ExerciseThumb({
 // blockIdx=0 → "A", blockIdx=1 → "B", etc.
 // If the block contains more than one exercise, append the exercise number:
 // blockIdx=1, exIdx=0, total=2 → "B1"; exIdx=1 → "B2".
-export function getExerciseLabel(blockIdx, exIdx, totalInBlock) {
-  const letter = String.fromCharCode(65 + (blockIdx % 26));
+export function getExerciseLabel(blockIdx, exIdx, totalInBlock, blockLabel) {
+  const letter = /^[A-Z]{1,2}$/.test(blockLabel) ? blockLabel : String.fromCharCode(65 + (blockIdx % 26));
   return totalInBlock > 1 ? `${letter}${exIdx + 1}` : letter;
 }

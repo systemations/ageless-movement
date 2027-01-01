@@ -210,9 +210,10 @@ export function validateBlockFile(file, { mode = 'client' } = {}) {
           if (Number.isNaN(secs) || (secs != null && secs < 1)) err(`${eat} (${exName || exId}): "duration_secs" must be a whole number of seconds.`);
           const reps = str(e.reps, 40);
           if (!reps && !secs) err(`${eat} (${exName || exId}): give "reps" or "duration_secs".`);
-          const rest = e.rest_secs != null ? int(e.rest_secs) : 60;
-          if (!(rest >= 0 && rest <= 3600)) err(`${eat} (${exName || exId}): "rest_secs" must be from 0 to 3600.`);
           const groupType = (str(e.group_type, 30) || 'standard').toLowerCase();
+          const hasRest = e.rest_secs != null && e.rest_secs !== '';
+          const rest = hasRest ? int(e.rest_secs) : groupType === 'warmup' ? 0 : 60;
+          if (!(rest >= 0 && rest <= 3600)) err(`${eat} (${exName || exId}): "rest_secs" must be from 0 to 3600.`);
           if (!GROUP_TYPES.has(groupType)) warn(`${eat} (${exName || exId}): group_type "${groupType}" is not one the builder knows.`);
           const numOrNull = (v, lo, hi, label) => {
             if (v == null || v === '') return null;
@@ -227,6 +228,7 @@ export function validateBlockFile(file, { mode = 'client' } = {}) {
             reps: secs ? null : reps,
             duration_secs: secs,
             rest_secs: rest,
+            rest_is_explicit: Number(hasRest),
             group_type: groupType,
             group_label: str(e.group_label, 40),
             notes: str(e.notes, 1000),
@@ -609,8 +611,8 @@ export function importBlock({ mode = 'client', clientId = null, coachId, file, d
         );
         w.exercises.forEach((e, order) => {
           const weId = ins(
-            'INSERT INTO workout_exercises (workout_id, exercise_id, order_index, sets, reps, duration_secs, rest_secs, group_type, group_label, notes, prescribed_weight) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [workoutId, exerciseIdFor(e), order, e.sets, e.reps ?? timeText(e.duration_secs), e.duration_secs, e.rest_secs, e.group_type, e.group_label, e.notes, e.prescribed_weight],
+            'INSERT INTO workout_exercises (workout_id, exercise_id, order_index, sets, reps, duration_secs, rest_secs, rest_is_explicit, group_type, group_label, notes, prescribed_weight) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [workoutId, exerciseIdFor(e), order, e.sets, e.reps ?? timeText(e.duration_secs), e.duration_secs, e.rest_secs, e.rest_is_explicit, e.group_type, e.group_label, e.notes, e.prescribed_weight],
           );
           pool.query(
             "INSERT INTO workout_exercise_meta (workout_exercise_id, tempo, rir, rpe, per_side, time_based, duration_secs, tracking_type, setwise_variation) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'fixed')",

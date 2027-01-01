@@ -26,7 +26,7 @@ function stepDisplay(step) {
   if (!step) return {};
   const { block, blockIndex, exerciseIndex } = step;
   return {
-    label: getExerciseLabel(blockIndex, exerciseIndex, block.exercises.length),
+    label: getExerciseLabel(blockIndex, exerciseIndex, block.exercises.length, block.label),
     color: BLOCK_COLORS[block.type] || STANDARD_BLOCK_COLOR,
   };
 }
@@ -381,6 +381,8 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
   };
   const progressPct = steps.length > 0 ? ((currentIdx + 1) / steps.length) * 100 : 0;
   const currentBlockInfo = stepDisplay(currentStep);
+  const inWarmup = currentStep?.block.type === 'warmup';
+  const hasProgrammedRest = (inWarmup || currentStep?.round != null) && currentStep.restSecs > 0;
 
   const advanceStep = () => {
     stopTimer();
@@ -389,7 +391,8 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
     if (currentIdx < steps.length - 1) {
       const nextStep = steps[currentIdx + 1];
       setCurrentIdx(currentIdx + 1);
-      if (settings.prepTime && (currentStep.round == null || nextStep.block !== currentStep.block)) {
+      const stillWarmingUp = inWarmup && nextStep.block.type === 'warmup';
+      if (settings.prepTime && !stillWarmingUp && (currentStep.round == null || nextStep.block !== currentStep.block)) {
         setPrepCountdown(5);
         setPhase('prep');
       }
@@ -398,8 +401,7 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
     }
   };
   const handleNext = () => {
-    if (currentStep?.round != null && currentStep.restSecs > 0
-      && settings.timerMode === 'auto' && restStartedAt.current !== currentIdx) {
+    if (hasProgrammedRest && settings.timerMode === 'auto' && restStartedAt.current !== currentIdx) {
       startRestTimer(advanceStep);
     } else {
       advanceStep();
@@ -414,17 +416,19 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
   };
 
   const handleLogSave = (sets) => {
-    const { exercise, round } = showLog;
+    const { exercise, round, setNumber } = showLog;
+    const slot = round ?? setNumber;
     setLoggedSets(logs => {
+      if (slot == null) return { ...logs, [exercise.id]: sets };
       const stored = [...(logs[exercise.id] || [])];
-      if (round != null) stored[round - 1] = sets[0];
-      return { ...logs, [exercise.id]: round == null ? sets : stored };
+      stored[slot - 1] = sets[0];
+      return { ...logs, [exercise.id]: stored };
     });
     setShowLog(null);
 
     // Logging an upcoming exercise is a record edit. Only the active
     // exercise can start its rest or advance the workout.
-    if (exercise.id !== currentEx?.id || round !== currentStep.round) return;
+    if (showLog !== currentStep) return;
     if (settings.timerMode === 'auto' && currentStep.restSecs > 0 && restStartedAt.current !== currentIdx) {
       startRestTimer(settings.autoForward ? advanceStep : null);
     } else if (settings.autoForward) {
@@ -638,7 +642,7 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
               ? `Phase ${intervalPhaseIdx + 1} of ${currentPhases.length}`
               : currentStep?.round != null
                 ? `${currentBlockInfo.label} · Round ${currentStep.round} / ${currentStep.block.sets}`
-                : `Set 1 / ${currentEx?.sets || 1}`}
+                : `${inWarmup ? 'Warm-up · ' : ''}Set ${currentStep?.setNumber || 1} / ${currentEx?.sets || 1}`}
           </p>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
             <h3 style={{ fontSize: 18, fontWeight: 700 }}>{currentEx?.name}</h3>
@@ -728,9 +732,9 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
           )}
         </div>
 
-        {settings.timerMode === 'manual' && currentStep?.round != null && currentStep.restSecs > 0 && !resting && (
+        {settings.timerMode === 'manual' && hasProgrammedRest && !resting && (
           <button type="button" className="btn-secondary" onClick={() => startRestTimer()} style={{ margin: '8px 0' }}>
-            {currentStep.endsRound ? 'Start round rest' : 'Start transition rest'} · {formatTime(currentStep.restSecs)}
+            {currentStep.endsRound ? 'Start round rest' : 'Start rest'} · {formatTime(currentStep.restSecs)}
           </button>
         )}
 
@@ -745,11 +749,11 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
         {/* Upcoming exercises */}
         <div style={{ marginTop: 16 }}>
           {steps.slice(currentIdx + 1, currentIdx + 4).map(step => {
-            const { exercise: ex, round } = step;
+            const { exercise: ex, round, setNumber } = step;
             const info = stepDisplay(step);
             return (
               <div
-                key={`${ex.id}-${round}`}
+                key={`${step.blockIndex}-${step.exerciseIndex}-${round ?? setNumber ?? 0}`}
                 onClick={() => setShowExDetail(step)}
                 style={{
                   display: 'flex', alignItems: 'center', gap: 12, padding: '8px 0',
@@ -974,6 +978,7 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
         <LogExerciseModal
           exercise={showLog.exercise}
           round={showLog.round}
+          setNumber={showLog.setNumber}
           onSave={handleLogSave}
           onClose={() => setShowLog(null)}
           existing={loggedSets[showLog.exercise.id]}
@@ -984,7 +989,7 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
       {showExDetail && (
         <ExerciseDetailModal
           exercise={showExDetail.exercise}
-          showExerciseRest={!showExDetail.block.runsRounds}
+          showExerciseRest={!showExDetail.block.runsRounds && showExDetail.block.type !== 'warmup'}
           onClose={() => setShowExDetail(null)}
         />
       )}
@@ -992,11 +997,12 @@ export default function WorkoutPlayer({ workout, exercises, onBack, completed = 
   );
 }
 
-function LogExerciseModal({ exercise, round, onSave, onClose, existing }) {
+function LogExerciseModal({ exercise, round, setNumber, onSave, onClose, existing }) {
+  const slot = round ?? setNumber;
   const defaultSet = index => ({ reps: parseInt(exercise.reps) || 10, weight: prefillWeight(exercise, index) });
-  const [sets, setSets] = useState(() => round == null
+  const [sets, setSets] = useState(() => slot == null
     ? existing || Array.from({ length: exercise.sets || 3 }, (_, index) => defaultSet(index))
-    : [existing?.[round - 1] || defaultSet(round - 1)]);
+    : [existing?.[slot - 1] || defaultSet(slot - 1)]);
   const [notes, setNotes] = useState('');
 
   const addSet = () => setSets([...sets, { reps: parseInt(exercise.reps) || 10, weight: sets.length ? (sets[sets.length - 1].weight || 0) : prefillWeight(exercise, 0) }]);
@@ -1047,7 +1053,7 @@ function LogExerciseModal({ exercise, round, onSave, onClose, existing }) {
               display: 'flex', alignItems: 'center', gap: 12, padding: '10px 0',
               borderBottom: i < sets.length - 1 ? '1px solid var(--divider)' : 'none',
             }}>
-              <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-secondary)', width: 40 }}>{round == null ? `Set ${i + 1}` : `Round ${round}`}</span>
+              <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-secondary)', width: 40 }}>{round == null ? `Set ${setNumber ?? i + 1}` : `Round ${round}`}</span>
               <input
                 type="number" value={s.reps} onChange={e => updateSet(i, 'reps', e.target.value)}
                 style={{ width: 60, background: 'var(--bg-primary)', border: '1px solid var(--divider)', borderRadius: 8, padding: '8px 10px', color: 'var(--text-primary)', fontSize: 15, fontWeight: 600, textAlign: 'center' }}
@@ -1058,7 +1064,7 @@ function LogExerciseModal({ exercise, round, onSave, onClose, existing }) {
                 style={{ width: 60, background: 'var(--bg-primary)', border: '1px solid var(--divider)', borderRadius: 8, padding: '8px 10px', color: 'var(--text-primary)', fontSize: 15, fontWeight: 600, textAlign: 'center' }}
               />
               <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>kg</span>
-              {round == null && (
+              {slot == null && (
                 <button
                   onClick={() => removeSet(i)}
                   style={{
@@ -1077,7 +1083,7 @@ function LogExerciseModal({ exercise, round, onSave, onClose, existing }) {
           ))}
         </div>
 
-        {round == null && (
+        {slot == null && (
           <button onClick={addSet} style={{
             width: '100%', padding: '12px', background: 'var(--bg-card)', border: 'none', borderRadius: 12,
             color: 'var(--accent)', fontSize: 14, fontWeight: 600, marginBottom: 16,

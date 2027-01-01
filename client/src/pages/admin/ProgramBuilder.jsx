@@ -29,7 +29,7 @@ export default function ProgramBuilder({ onEditWorkout }) {
   const [groupBySeries, setGroupBySeries] = useState(true);
   const [exerciseSearch, setExerciseSearch] = useState('');
   const [addingExercise, setAddingExercise] = useState(false);
-  const [exerciseForm, setExerciseForm] = useState({ sets: 3, reps: '10', group_type: '', rest_secs: 30 });
+  const [exerciseForm, setExerciseForm] = useState({ sets: 3, reps: '10', group_type: '', rest_secs: '' });
   // Program Builder scheduler state - the drag/drop calendar + search picker
   const [dragWorkoutId, setDragWorkoutId] = useState(null);
   const [librarySearch, setLibrarySearch] = useState('');
@@ -90,7 +90,7 @@ export default function ProgramBuilder({ onEditWorkout }) {
       }),
     });
     setAddingExercise(false);
-    setExerciseForm({ sets: 3, reps: '10', group_type: '', rest_secs: 30 });
+    setExerciseForm({ sets: 3, reps: '10', group_type: '', rest_secs: '' });
     // Refresh workout detail
     const updated = await fetch(`/api/explore/workouts/${selectedWorkout.id}`, { headers: { Authorization: `Bearer ${token}` } }).then(r => r.json());
     setSelectedWorkout({ ...selectedWorkout, exercises: updated.exercises });
@@ -164,7 +164,7 @@ export default function ProgramBuilder({ onEditWorkout }) {
                         {ex.group_type}
                       </span>
                     )}
-                    <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>Rest: {ex.rest_secs || 30}s</span>
+                    <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>Rest: {ex.rest_secs ?? (ex.group_type === 'warmup' ? 0 : 30)}s</span>
                   </div>
                 </div>
                 <button onClick={() => deleteWorkoutExercise(ex.id)} style={{
@@ -203,7 +203,7 @@ export default function ProgramBuilder({ onEditWorkout }) {
                 </div>
                 <div>
                   <label style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Rest (secs)</label>
-                  <input type="number" className="input-field" value={exerciseForm.rest_secs} onChange={e => setExerciseForm({ ...exerciseForm, rest_secs: parseInt(e.target.value) })} style={{ fontSize: 14 }} />
+                  <input type="number" className="input-field" value={exerciseForm.rest_secs} placeholder={exerciseForm.group_type === 'warmup' ? '0' : '30'} onChange={e => setExerciseForm({ ...exerciseForm, rest_secs: e.target.value === '' ? '' : Number(e.target.value) })} style={{ fontSize: 14 }} />
                 </div>
                 <div>
                   <label style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Grouping</label>

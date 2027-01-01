@@ -231,10 +231,10 @@ router.post('/programs/:programId/workouts/clone', authenticateToken, requireRol
 
   const inserted = pool.query(
     `INSERT INTO workouts (program_id, phase_id, week_number, day_number, title, description,
-       duration_mins, intensity, body_parts, equipment, workout_type, image_url, video_url)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+       duration_mins, intensity, body_parts, equipment, workout_type, image_url, video_url, block_settings)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
     [targetProgramId, src.phase_id, week_number || 1, day_number || 1, src.title, src.description,
-     src.duration_mins, src.intensity, src.body_parts, src.equipment, src.workout_type, src.image_url, src.video_url]
+     src.duration_mins, src.intensity, src.body_parts, src.equipment, src.workout_type, src.image_url, src.video_url, src.block_settings]
   );
   const newId = inserted.rows[0].id;
 
@@ -243,9 +243,9 @@ router.post('/programs/:programId/workouts/clone', authenticateToken, requireRol
   for (const we of exRows) {
     const newWe = pool.query(
       `INSERT INTO workout_exercises (workout_id, exercise_id, order_index, sets, reps,
-         duration_secs, rest_secs, group_type, group_label, notes, prescribed_weight)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-      [newId, we.exercise_id, we.order_index, we.sets, we.reps, we.duration_secs, we.rest_secs, we.group_type, we.group_label, we.notes, we.prescribed_weight ?? null]
+         duration_secs, rest_secs, rest_is_explicit, group_type, group_label, notes, prescribed_weight)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      [newId, we.exercise_id, we.order_index, we.sets, we.reps, we.duration_secs, we.rest_secs, we.rest_is_explicit, we.group_type, we.group_label, we.notes, we.prescribed_weight ?? null]
     );
     const newWeId = newWe.rows[0].id;
     const meta = pool.query('SELECT * FROM workout_exercise_meta WHERE workout_exercise_id = ?', [we.id]).rows[0];
@@ -326,11 +326,14 @@ router.patch('/exercises/:id/status', authenticateToken, requireRole('coach'), (
 
 // ===== WORKOUT EXERCISES (link exercises to workouts) =====
 router.post('/workouts/:id/exercises', authenticateToken, requireRole('coach'), (req, res) => {
-  const { exercise_id, order_index, sets, reps, duration_secs, rest_secs, group_type, group_label, notes, tempo, rir, rpe, per_side, modality, training_type, time_based, tracking_type, setwise_variation, secondary_tracking, prescribed_weight } = req.body;
+  const { exercise_id, order_index, sets, reps, duration_secs, rest_secs, rest_is_explicit, group_type, group_label, notes, tempo, rir, rpe, per_side, modality, training_type, time_based, tracking_type, setwise_variation, secondary_tracking, prescribed_weight } = req.body;
   const targetWeight = prescribed_weight == null ? null : (String(prescribed_weight).trim().slice(0, 40) || null);
+  const hasRest = rest_secs != null && rest_secs !== '';
+  const explicitRest = hasRest && rest_is_explicit !== false && rest_is_explicit !== 0;
+  const rest = hasRest ? rest_secs : group_type === 'warmup' ? 0 : 30;
   const result = pool.query(
-    'INSERT INTO workout_exercises (workout_id, exercise_id, order_index, sets, reps, duration_secs, rest_secs, group_type, group_label, notes, prescribed_weight) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id',
-    [req.params.id, exercise_id, order_index || 0, sets || 3, reps || '10', duration_secs, rest_secs || 30, group_type, group_label, notes || null, targetWeight]
+    'INSERT INTO workout_exercises (workout_id, exercise_id, order_index, sets, reps, duration_secs, rest_secs, rest_is_explicit, group_type, group_label, notes, prescribed_weight) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id',
+    [req.params.id, exercise_id, order_index || 0, sets || 3, reps || '10', duration_secs, rest, Number(explicitRest), group_type, group_label, notes || null, targetWeight]
   );
   const weId = result.rows[0].id;
   // Always save meta row for new tracking fields

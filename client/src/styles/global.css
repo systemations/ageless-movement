@@ -696,3 +696,64 @@ img[src="/logo.png"] {
   color: var(--accent);
   font-size: 22px;
 }
+
+.workout-section + .workout-section {
+  margin-top: 28px;
+}
+
+.workout-section-heading {
+  margin: 0 0 10px;
+  color: var(--text-primary);
+  font-size: 19px;
+}
+
+.workout-warmup-card,
+.workout-round-card {
+  background: var(--bg-card);
+  border: 1px solid var(--divider);
+  border-radius: 14px;
+  padding: 10px 14px;
+}
+
+.workout-block {
+  margin-bottom: 20px;
+}
+
+.workout-labeled-block {
+  padding-left: 12px;
+  border-left: 3px solid var(--block-color);
+}
+
+.workout-round-card {
+  padding: 12px 14px 4px;
+}
+
+.workout-warmup-block + .workout-warmup-block {
+  border-top: 1px solid var(--divider);
+}
+
+.workout-warmup-label {
+  padding-top: 9px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.workout-warmup-rest {
+  margin-top: 4px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.workout-block-rest {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.workout-round-card .workout-block-rest {
+  border-top: 1px solid var(--divider);
+}

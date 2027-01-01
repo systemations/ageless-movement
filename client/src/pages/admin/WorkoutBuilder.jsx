@@ -27,6 +27,19 @@ const MODALITY_OPTIONS = ['Barbell', 'Dumbbell', 'Cable', 'Bodyweight', 'TRX', '
 const getBlockColor = (type) => BLOCK_TYPES.find(b => b.id === type)?.color || 'var(--accent)';
 const getBlockLabel = (type) => BLOCK_TYPES.find(b => b.id === type)?.label || type;
 
+function savedBlockRest(exercise) {
+  const rest = exercise.rest_secs ?? (exercise.group_type === 'warmup' ? 0 : 30);
+  const legacyWarmup = exercise.group_type === 'warmup' && rest === 30 && !exercise.rest_is_explicit;
+  return {
+    rest: legacyWarmup && Number(exercise.sets) <= 1 ? 0 : rest,
+    restExplicit: exercise.rest_is_explicit == null ? !legacyWarmup && exercise.rest_secs != null : Boolean(exercise.rest_is_explicit),
+  };
+}
+
+function workoutBlockLabel(block, index) {
+  return block.label || (['superset', 'triset', 'tri_set', 'circuit', 'giant', 'giant_set'].includes(block.type) ? `Block ${index + 1}` : null);
+}
+
 // Map variable type pills to tracking_type values
 const VARIABLE_TYPE_MAP = {
   'Sets & Reps': 'Repetitions',
@@ -170,11 +183,11 @@ export default function WorkoutBuilder({
         const sameGroup = ex.group_type && currentBlock?.type === ex.group_type;
         const sameSets = currentBlock && (ex.sets || 3) === currentBlock.sets;
         const sameLabel = !ex.group_label || !currentBlock?.label || ex.group_label === currentBlock.label;
-        if (sameGroup && sameSets && sameLabel) {
+        if (sameGroup && sameSets && sameLabel && (ex.group_type !== 'warmup' || currentBlock.rest === savedBlockRest(ex).rest)) {
           currentBlock.exercises.push(ex);
         } else {
           if (currentBlock) exBlocks.push(currentBlock);
-          currentBlock = { id: Date.now() + Math.random(), type: ex.group_type || 'standard', exercises: [ex], sets: ex.sets || 3, rest: ex.rest_secs || 30, label: ex.group_label || null };
+          currentBlock = { id: Date.now() + Math.random(), type: ex.group_type || 'standard', exercises: [ex], sets: ex.sets || 3, ...savedBlockRest(ex), label: ex.group_label || null };
         }
       });
       if (currentBlock) exBlocks.push(currentBlock);
@@ -214,11 +227,11 @@ export default function WorkoutBuilder({
         const sameGroup = ex.group_type && currentBlock?.type === ex.group_type;
         const sameSets = currentBlock && (ex.sets || 3) === currentBlock.sets;
         const sameLabel = !ex.group_label || !currentBlock?.label || ex.group_label === currentBlock.label;
-        if (sameGroup && sameSets && sameLabel) {
+        if (sameGroup && sameSets && sameLabel && (ex.group_type !== 'warmup' || currentBlock.rest === savedBlockRest(ex).rest)) {
           currentBlock.exercises.push(ex);
         } else {
           if (currentBlock) exBlocks.push(currentBlock);
-          currentBlock = { id: Date.now() + Math.random(), type: ex.group_type || 'standard', exercises: [ex], sets: ex.sets || 3, rest: ex.rest_secs || 30, label: ex.group_label || null };
+          currentBlock = { id: Date.now() + Math.random(), type: ex.group_type || 'standard', exercises: [ex], sets: ex.sets || 3, ...savedBlockRest(ex), label: ex.group_label || null };
         }
       });
       if (currentBlock) exBlocks.push(currentBlock);
@@ -250,7 +263,7 @@ export default function WorkoutBuilder({
       try {
         const flat = [];
         let order = 0;
-        for (const block of blocks) {
+        for (const [blockIndex, block] of blocks.entries()) {
           for (const ex of block.exercises) {
             flat.push({
               exercise_id: ex.exercise_id || ex.id,
@@ -260,10 +273,11 @@ export default function WorkoutBuilder({
               order_index: order++,
               sets: block.sets || ex.sets || 3,
               reps: ex.reps || '10',
-              rest_secs: block.rest || 30,
+              rest_secs: block.rest,
+              rest_is_explicit: Number(block.restExplicit),
               duration_secs: ex.duration_secs || null,
               group_type: block.type === 'standard' ? null : block.type,
-              group_label: block.label || null,
+              group_label: workoutBlockLabel(block, blockIndex),
               notes: ex.notes || null,
               prescribed_weight: (ex.prescribed_weight || '').toString().trim() || null,
               tempo: ex.tempo || null,
@@ -319,16 +333,17 @@ export default function WorkoutBuilder({
           await fetch(`/api/content/workout-exercises/${ex.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
         }
         let order = 0;
-        for (const block of blocks) {
+        for (const [blockIndex, block] of blocks.entries()) {
           for (const ex of block.exercises) {
             const exRes = await fetch(`/api/content/workouts/${workoutId}/exercises`, {
               method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 exercise_id: ex.exercise_id || ex.id, order_index: order,
                 sets: block.sets || ex.sets || 3, reps: ex.reps || '10',
-                rest_secs: block.rest || 30,
+                rest_secs: block.rest,
+                rest_is_explicit: Number(block.restExplicit),
                 group_type: block.type === 'standard' ? null : block.type,
-                group_label: block.label || null,
+                group_label: workoutBlockLabel(block, blockIndex),
                 notes: ex.notes || null,
                 prescribed_weight: (ex.prescribed_weight || '').toString().trim() || null,
                 tempo: ex.tempo, rir: ex.rir ? parseInt(ex.rir) : null,
@@ -456,7 +471,7 @@ export default function WorkoutBuilder({
   };
 
   const addBlock = () => {
-    setBlocks([...blocks, { id: Date.now(), type: 'standard', exercises: [], sets: 3, rest: 30, note: '' }]);
+    setBlocks([...blocks, { id: Date.now(), type: 'standard', exercises: [], sets: 3, rest: 30, restExplicit: false, note: '' }]);
   };
 
   const addExerciseToBlock = (blockId, exercise) => {
@@ -711,6 +726,11 @@ export default function WorkoutBuilder({
                       const newType = e.target.value;
                       const updates = { type: newType };
                       // Auto-configure based on block type
+                      if (newType === 'warmup' && !block.restExplicit) {
+                        updates.rest = 0;
+                      } else if (block.type === 'warmup' && !block.restExplicit) {
+                        updates.rest = 30;
+                      }
                       if (newType === 'tabata') {
                         updates.sets = 8;
                         updates.rest = 10;
@@ -1057,13 +1077,16 @@ export default function WorkoutBuilder({
                 <div style={{ padding: '10px 16px', borderTop: '1px solid var(--divider)', display: 'flex', alignItems: 'center', gap: 16 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     <span style={{ width: 10, height: 10, borderRadius: '50%', border: '2px solid var(--accent)', display: 'inline-block' }} />
-                    <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Rest</span>
+                    <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                      {['superset', 'triset', 'circuit'].includes(block.type) ? 'Rest after the round' : 'Rest'}
+                    </span>
                     <input
-                      value={block.rest ? (block.rest >= 60 ? `${Math.floor(block.rest/60)}:${String(block.rest%60).padStart(2,'0')}` : `0:${String(block.rest).padStart(2,'0')}`) : '0:30'}
+                      aria-label="Rest in minutes and seconds"
+                      value={`${Math.floor(block.rest / 60)}:${String(block.rest % 60).padStart(2, '0')}`}
                       onChange={e => {
                         const parts = e.target.value.split(':');
                         const secs = parts.length === 2 ? parseInt(parts[0])*60 + parseInt(parts[1]) : parseInt(e.target.value);
-                        if (!isNaN(secs)) updateBlock(block.id, 'rest', secs);
+                        if (Number.isFinite(secs) && secs >= 0) updateBlockMulti(block.id, { rest: secs, restExplicit: true });
                       }}
                       style={{ width: 50, padding: '4px 6px', borderRadius: 6, border: '1px solid var(--divider)', background: 'var(--bg-primary)', color: 'var(--text-primary)', fontSize: 12, textAlign: 'center', fontWeight: 600 }}
                     />

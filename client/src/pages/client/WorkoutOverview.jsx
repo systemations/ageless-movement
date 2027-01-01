@@ -8,7 +8,7 @@ import ExerciseThumb, { getExerciseLabel } from '../../components/ExerciseThumb'
 import FavButton from '../../components/FavButton';
 import WorkoutThumb from '../../components/WorkoutThumb';
 import { localIso } from '../../lib/weekDates';
-import { getWorkoutBlocks } from '../../lib/workoutBlocks';
+import { getWarmupRest, getWorkoutBlocks, getWorkoutSections, getWorkoutSteps } from '../../lib/workoutBlocks';
 import { formatTargetWeight, formatLastLogged, formatEffort } from '../../lib/prescribedWeight';
 
 const BLOCK_COLORS = {
@@ -29,6 +29,7 @@ const BLOCK_LABELS = {
   warmup: 'Warm Up',
   superset: 'Superset',
   triset: 'Triset',
+  giant: 'Giant set',
   circuit: 'Circuit',
   amrap: 'AMRAP',
   tabata: 'Tabata',
@@ -40,6 +41,7 @@ const BLOCK_HELP = {
   standard: 'Do one set of this exercise, take the prescribed rest, then repeat. Finish all its sets before moving on.',
   superset: 'A superset groups exercises back to back. Complete all exercises in this block, take the prescribed rest, then repeat.',
   triset: 'Do three exercises back to back to complete one round. Take the prescribed rest after the round, then repeat.',
+  circuit: 'Complete every exercise in the circuit in order, then take the prescribed rest before the next round.',
 };
 
 // Bright yellow is unreadable on the light-mode page, so the warm-up accent
@@ -59,6 +61,19 @@ const getBlockLabel = (type, label, sets = 1) => {
   }
   return label ? `${label} - ${typeName}` : typeName;
 };
+
+const formatRest = secs => `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+
+function BlockRest({ label, seconds }) {
+  return (
+    <div className="workout-block-rest">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
+      </svg>
+      {label} · {formatRest(seconds)}
+    </div>
+  );
+}
 
 export default function WorkoutOverview({ workoutId, onBack, previewMode = false, prefillScheduleDate = null }) {
   const { token } = useAuth();
@@ -181,6 +196,9 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
   const isFollowAlong = workout?.workout_type === 'follow_along';
 
   const groups = getWorkoutBlocks(exercises, workout.block_settings);
+  const sections = getWorkoutSections(groups);
+  const hasWarmup = sections.some(section => section.warmup);
+  const plannedRoundRest = getWorkoutSteps(groups).filter(step => step.endsRound);
   const mainExerciseStill = !isFollowAlong && groups
     .filter(group => !['warmup', 'notes'].includes(group.type))
     .flatMap(group => group.exercises)
@@ -419,156 +437,180 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
       </div>
 
       {/* Exercise List (skipped for follow-along workouts) */}
-      {!isFollowAlong && groups.map((group, gi) => {
-        const blockColor = getBlockColor(group.type);
-        const blockLabel = getBlockLabel(group.type, group.label, group.sets);
-        const blockHelp = BLOCK_HELP[group.type === 'regular' ? 'standard' : group.type];
-        const roundRest = group.runsRounds && group.sets > 1 ? group.restBetweenRounds : 0;
-        const hasNextBlock = gi < groups.length - 1;
-        const rest = roundRest || (hasNextBlock ? group.restAfter : 0);
-        const restLabel = group.runsRounds
-          ? (roundRest ? 'Rest after each round' : 'Rest after the block')
-          : 'Rest';
-
-        return (
-          <div key={gi} style={{
-            marginBottom: 20,
-            borderLeft: group.type ? `3px solid ${blockColor}` : 'none',
-            paddingLeft: group.type ? 12 : 0,
-          }}>
-            {/* Block header */}
-            {group.type && (
-              <div style={{
-                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                marginBottom: 12, paddingBottom: 8,
-                borderBottom: `1px solid var(--divider)`,
-              }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <div style={{
-                    width: 8, height: 8, borderRadius: '50%',
-                    background: blockColor,
-                  }} />
-                  <span style={{
-                    fontSize: 13, fontWeight: 700, color: blockColor,
-                    textTransform: 'uppercase', letterSpacing: 0.5,
-                  }}>
-                    {blockLabel}
-                  </span>
-                  {blockHelp && (
-                    <button
-                      type="button"
-                      className="block-info"
-                      aria-label={`About ${blockLabel}`}
-                      aria-expanded={openBlockHelp === gi}
-                      aria-controls={`block-help-${gi}`}
-                      onClick={() => setOpenBlockHelp(openBlockHelp === gi ? null : gi)}
-                    ><span aria-hidden="true">i</span></button>
-                  )}
-                </div>
-                <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-tertiary)' }}>
-                  {group.sets} {group.runsRounds ? (group.sets === 1 ? 'round' : 'rounds') : (group.sets === 1 ? 'set' : 'sets')}
-                </span>
-              </div>
-            )}
-
-            {blockHelp && openBlockHelp === gi && (
-              <p id={`block-help-${gi}`} className="block-help">{blockHelp}</p>
-            )}
-
-            {group.exercises.map((originalEx, exIdx) => {
-              const ex = getDisplayExercise(originalEx);
-              const isSwapped = !!swappedExercises[originalEx.id];
-              const positionLabel = getExerciseLabel(gi, exIdx, group.exercises.length);
+      {!isFollowAlong && sections.map(({ warmup, blocks }, sectionIndex) => (
+        <section key={sectionIndex} className="workout-section">
+          {hasWarmup && <h2 className="workout-section-heading">{warmup ? 'Warm-up' : 'Main workout'}</h2>}
+          <div className={warmup ? 'workout-warmup-card' : undefined}>
+            {blocks.map(({ block: group, index: gi }) => {
+              const blockColor = getBlockColor(group.type);
+              const blockLabel = getBlockLabel(group.type, group.label, group.sets);
+              const blockHelp = BLOCK_HELP[group.type === 'regular' ? 'standard' : group.type];
+              const hasNextBlock = gi < groups.length - 1;
+              const roundSteps = plannedRoundRest.filter(step => step.blockIndex === gi);
+              const betweenRounds = roundSteps.slice(0, -1);
+              const finalRoundRest = roundSteps.at(-1)?.restSecs ?? 0;
+              const uniformRoundRest = betweenRounds.length && betweenRounds.every(step => step.restSecs === betweenRounds[0].restSecs)
+                ? betweenRounds[0].restSecs : 0;
+              const uniformAfterEveryRound = uniformRoundRest > 0 && finalRoundRest === uniformRoundRest;
 
               return (
                 <div
-                  key={originalEx.id}
-                  onClick={() => selectSlot(ex.id)}
-                  style={{
-                    display: 'flex', alignItems: 'center', gap: 12, padding: '12px 0',
-                    borderBottom: '1px solid rgba(255,255,255,0.04)',
-                    cursor: 'pointer',
-                  }}
+                  key={gi}
+                  className={warmup ? 'workout-warmup-block' : `workout-block${group.type ? ' workout-labeled-block' : ''}${group.runsRounds ? ' workout-round-card' : ''}`}
+                  style={{ '--block-color': blockColor }}
                 >
-                  <ExerciseThumb
-                    name={ex.name}
-                    thumbnailUrl={ex.demo_variation ? ex.thumbnail_url : undefined}
-                    label={positionLabel}
-                    color={blockColor || '#FF8C00'}
-                    size={42}
-                    borderRadius={8}
-                  />
-
-                  {/* Content */}
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 2 }}>
-                      <p style={{ fontSize: 14, fontWeight: 600 }}>{ex.name}</p>
-                      {isSwapped && (
+                  {/* Block header */}
+                  {!warmup && group.type && (
+                    <div style={{
+                      display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                      marginBottom: 12, paddingBottom: 8,
+                      borderBottom: `1px solid var(--divider)`,
+                    }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <div style={{
+                          width: 8, height: 8, borderRadius: '50%',
+                          background: blockColor,
+                        }} />
                         <span style={{
-                          fontSize: 9, fontWeight: 700, color: blockColor || 'var(--accent)',
-                          background: `${blockColor || 'var(--accent)'}20`,
-                          padding: '1px 6px', borderRadius: 4, textTransform: 'uppercase',
-                        }}>swapped</span>
-                      )}
+                          fontSize: 13, fontWeight: 700, color: blockColor,
+                          textTransform: 'uppercase', letterSpacing: 0.5,
+                        }}>
+                          {blockLabel}
+                        </span>
+                        {blockHelp && (
+                          <button
+                            type="button"
+                            className="block-info"
+                            aria-label={`About ${blockLabel}`}
+                            aria-expanded={openBlockHelp === gi}
+                            aria-controls={`block-help-${gi}`}
+                            onClick={() => setOpenBlockHelp(openBlockHelp === gi ? null : gi)}
+                          ><span aria-hidden="true">i</span></button>
+                        )}
+                      </div>
+                      <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-tertiary)' }}>
+                        {group.sets} {group.runsRounds ? (group.sets === 1 ? 'round' : 'rounds') : (group.sets === 1 ? 'set' : 'sets')}
+                      </span>
                     </div>
-                    <p style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                      {formatTracking(ex)}
-                    </p>
-                    {(ex.tempo || ex.modality) && (
-                      <p style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 2 }}>
-                        {[ex.tempo, ex.modality].filter(Boolean).join(' - ')}
-                      </p>
-                    )}
-                    {formatEffort(ex) && (
-                      <p style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
-                        Effort: {formatEffort(ex)}
-                      </p>
-                    )}
-                    {(formatTargetWeight(ex) || formatLastLogged(ex)) && (
-                      <p style={{ fontSize: 11, marginTop: 2 }}>
-                        {formatTargetWeight(ex) && (
-                          <span style={{ color: 'var(--accent)', fontWeight: 700 }}>Target {formatTargetWeight(ex)}</span>
-                        )}
-                        {formatTargetWeight(ex) && formatLastLogged(ex) && <span style={{ color: 'var(--text-tertiary)' }}> · </span>}
-                        {formatLastLogged(ex) && (
-                          <span style={{ color: 'var(--text-tertiary)' }}>Last {formatLastLogged(ex)}</span>
-                        )}
-                      </p>
-                    )}
-                  </div>
+                  )}
 
-                  {/* Swap button */}
-                  {originalEx.alternatives && originalEx.alternatives.length > 0 && (
-                    <button
-                      onClick={(e) => { e.stopPropagation(); setShowAlternatives({ ...originalEx, _label: positionLabel, _color: blockColor || '#FF8C00' }); }}
-                      style={{
-                        background: 'none', border: 'none', padding: 6, cursor: 'pointer',
-                        color: isSwapped ? (blockColor || 'var(--accent)') : 'var(--text-tertiary)',
-                        opacity: isSwapped ? 1 : 0.5,
-                      }}
-                    >
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <path d="M1 4v6h6M23 20v-6h-6"/><path d="M20.49 9A9 9 0 005.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 013.51 15"/>
-                      </svg>
-                    </button>
+                  {blockHelp && openBlockHelp === gi && (
+                    <p id={`block-help-${gi}`} className="block-help">{blockHelp}</p>
+                  )}
+
+                  {warmup && group.label && !/^(?:[a-z]|warm[ -]?up)$/i.test(group.label) && (
+                    <h3 className="workout-warmup-label">{group.label}</h3>
+                  )}
+                  {group.exercises.map((originalEx, exIdx) => {
+                    const ex = getDisplayExercise(originalEx);
+                    const isSwapped = !!swappedExercises[originalEx.id];
+                    const positionLabel = getExerciseLabel(gi, exIdx, group.exercises.length, group.label);
+                    const warmupRest = warmup ? getWarmupRest(originalEx, group) : null;
+                    const hasNextExercise = exIdx < group.exercises.length - 1 || hasNextBlock;
+
+                    return (
+                      <div
+                        key={originalEx.id}
+                        onClick={() => selectSlot(ex.id)}
+                        style={{
+                          display: 'flex', alignItems: 'center', gap: 12, padding: '12px 0',
+                          borderBottom: '1px solid rgba(255,255,255,0.04)',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {(!warmup || (ex.demo_variation && ex.thumbnail_url)) && (
+                          <ExerciseThumb
+                            name={ex.name}
+                            thumbnailUrl={ex.demo_variation ? ex.thumbnail_url : undefined}
+                            label={positionLabel}
+                            color={blockColor}
+                            size={42}
+                            borderRadius={8}
+                          />
+                        )}
+
+                        {/* Content */}
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 2 }}>
+                            <p style={{ fontSize: 14, fontWeight: 600 }}>{ex.name}</p>
+                            {isSwapped && (
+                              <span style={{
+                                fontSize: 9, fontWeight: 700, color: blockColor || 'var(--accent)',
+                                background: `${blockColor || 'var(--accent)'}20`,
+                                padding: '1px 6px', borderRadius: 4, textTransform: 'uppercase',
+                              }}>swapped</span>
+                            )}
+                          </div>
+                          <p style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                            {warmup && Number(ex.sets) > 1 ? `${ex.sets} sets · ` : ''}
+                            {formatTracking(ex)}
+                          </p>
+                          {warmupRest?.betweenSets > 0 && (
+                            <p className="workout-warmup-rest">Rest {formatRest(warmupRest.betweenSets)} between sets</p>
+                          )}
+                          {warmupRest?.after > 0 && hasNextExercise && (
+                            <p className="workout-warmup-rest">Rest {formatRest(warmupRest.after)} after this exercise</p>
+                          )}
+                          {(ex.tempo || ex.modality) && (
+                            <p style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 2 }}>
+                              {[ex.tempo, ex.modality].filter(Boolean).join(' - ')}
+                            </p>
+                          )}
+                          {formatEffort(ex) && (
+                            <p style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
+                              Effort: {formatEffort(ex)}
+                            </p>
+                          )}
+                          {(formatTargetWeight(ex) || formatLastLogged(ex)) && (
+                            <p style={{ fontSize: 11, marginTop: 2 }}>
+                              {formatTargetWeight(ex) && (
+                                <span style={{ color: 'var(--accent)', fontWeight: 700 }}>Target {formatTargetWeight(ex)}</span>
+                              )}
+                              {formatTargetWeight(ex) && formatLastLogged(ex) && <span style={{ color: 'var(--text-tertiary)' }}> · </span>}
+                              {formatLastLogged(ex) && (
+                                <span style={{ color: 'var(--text-tertiary)' }}>Last {formatLastLogged(ex)}</span>
+                              )}
+                            </p>
+                          )}
+                        </div>
+
+                        {/* Swap button */}
+                        {originalEx.alternatives && originalEx.alternatives.length > 0 && (
+                          <button
+                            onClick={(e) => { e.stopPropagation(); setShowAlternatives({ ...originalEx, _label: positionLabel, _color: blockColor || '#FF8C00' }); }}
+                            style={{
+                              background: 'none', border: 'none', padding: 6, cursor: 'pointer',
+                              color: isSwapped ? (blockColor || 'var(--accent)') : 'var(--text-tertiary)',
+                              opacity: isSwapped ? 1 : 0.5,
+                            }}
+                          >
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                              <path d="M1 4v6h6M23 20v-6h-6"/><path d="M20.49 9A9 9 0 005.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 013.51 15"/>
+                            </svg>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {uniformRoundRest > 0 && (
+                    <BlockRest label={uniformAfterEveryRound ? 'Rest after each round' : 'Rest between rounds'} seconds={uniformRoundRest} />
+                  )}
+                  {uniformRoundRest === 0 && betweenRounds.filter(step => step.restSecs > 0).map(step => (
+                    <BlockRest key={step.round} label={`Rest after round ${step.round}`} seconds={step.restSecs} />
+                  ))}
+                  {finalRoundRest > 0 && !uniformAfterEveryRound && (
+                    <BlockRest label={group.sets > 1 ? 'Rest after the final round' : 'Rest after the round'} seconds={finalRoundRest} />
+                  )}
+                  {!group.runsRounds && group.type && group.restAfter > 0 && hasNextBlock && (
+                    <BlockRest label={warmup ? 'Rest before the next block' : 'Rest'} seconds={group.restAfter} />
                   )}
                 </div>
               );
             })}
-
-            {/* Round or block rest is shown once below the exercises. */}
-            {group.type && rest > 0 && (
-              <div style={{
-                display: 'flex', alignItems: 'center', gap: 8, padding: '10px 0',
-                color: 'var(--text-tertiary)', fontSize: 13,
-              }}>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-                {restLabel} · {Math.floor(rest / 60)}:{String(rest % 60).padStart(2, '0')}
-              </div>
-            )}
           </div>
-        );
-      })}
+        </section>
+      ))}
 
       {/* Alternatives Bottom Sheet */}
       {showAlternatives && (
@@ -664,7 +706,7 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
         <ExerciseDetailModal
           exercise={detailExercise}
           keepTabsVisible={linkedOverview}
-          showExerciseRest={!detailGroup.runsRounds}
+          showExerciseRest={!detailGroup.runsRounds && detailGroup.type !== 'warmup'}
           onClose={() => selectSlot(null)}
           onSwap={(alt) => {
             if (alt === null) {

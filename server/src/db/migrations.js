@@ -1643,6 +1643,13 @@ const MIGRATIONS = [
       pool.query('CREATE INDEX IF NOT EXISTS idx_push_reminder_expiry ON web_push_reminder_links(expires_at)');
     }),
   },
+  {
+    name: '2027-01-01-workout-rest-prescription',
+    up: () => {
+      const column = pool.query("SELECT 1 FROM pragma_table_info('workout_exercises') WHERE name = 'rest_is_explicit'").rows[0];
+      if (!column) pool.query('ALTER TABLE workout_exercises ADD COLUMN rest_is_explicit INTEGER');
+    },
+  },
 ];
 
 export function runMigrations() {

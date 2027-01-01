@@ -1,4 +1,4 @@
-const ROUND_BLOCKS = new Set(['superset', 'triset', 'giant']);
+const ROUND_BLOCKS = new Set(['superset', 'triset', 'giant', 'circuit']);
 
 function blockType(type) {
   if (type === 'tri_set') return 'triset';
@@ -33,9 +33,9 @@ export function getWorkoutBlocks(exercises, blockSettings) {
   for (const exercise of exercises) {
     const type = blockType(exercise.group_type);
     const rawLabel = exercise.group_label?.trim();
-    // Some program imports store a shared B, others store B1/B2/B3.
+    // Some imports store a shared B, others store B1/B2/B3.
     const label = ROUND_BLOCKS.has(type) ? rawLabel?.replace(/^([A-Z]+)\d+$/i, '$1') : rawLabel;
-    const last = blocks[blocks.length - 1];
+    const last = blocks.at(-1);
 
     if (label && last?.label === label && last.type === type) {
       last.exercises.push(exercise);
@@ -47,26 +47,67 @@ export function getWorkoutBlocks(exercises, blockSettings) {
   return blocks.map(block => {
     const first = block.exercises[0];
     const config = settings.find(item => item?.label === block.label);
-    const runsRounds = ROUND_BLOCKS.has(block.type) && block.exercises.length > 1;
-    const savedRest = block.exercises.map(exercise => seconds(exercise.rest_secs)).find(secs => secs != null);
+    const rounds = Number(config?.settings?.rounds);
+    const configuredRounds = block.type === 'circuit' && Number.isInteger(rounds) && rounds > 0 && rounds <= 50
+      ? rounds : 0;
+    const runsRounds = ROUND_BLOCKS.has(block.type) && (block.exercises.length > 1 || configuredRounds > 0);
+    const savedRests = block.exercises.map(exercise => seconds(exercise.rest_secs));
+    const roundRest = savedRests.findLast(secs => secs > 0) ?? 0;
 
     return {
       ...block,
       runsRounds,
       configured: Boolean(config),
-      sets: runsRounds ? Math.max(...block.exercises.map(setCount)) : first.sets,
-      restBetweenRounds: runsRounds
-        ? (config ? seconds(config.settings?.restBetweenRounds) ?? 0 : savedRest ?? 0)
-        : 0,
+      configuredRounds,
+      sets: runsRounds ? configuredRounds || Math.max(...block.exercises.map(setCount)) : setCount(first),
+      restBetweenRounds: runsRounds ? (config ? seconds(config.settings?.restBetweenRounds) ?? 0 : roundRest) : 0,
       restAfter: config
         ? seconds(config.restAfter) ?? 0
-        : savedRest ?? (runsRounds ? 0 : 30),
+        : block.type === 'warmup' ? 0
+          : runsRounds ? roundRest : savedRests[0] ?? 30,
     };
   });
 }
 
+export function getWorkoutSections(blocks) {
+  const sections = [];
+  blocks.forEach((block, index) => {
+    const warmup = block.type === 'warmup';
+    if (sections.at(-1)?.warmup !== warmup) sections.push({ warmup, blocks: [] });
+    sections.at(-1).blocks.push({ block, index });
+  });
+  return sections;
+}
+
+export function getWarmupRest(exercise, block) {
+  const rest = seconds(exercise.rest_secs) ?? 0;
+  // The personal builder stores transition rest separately from block rest.
+  if (block.configured) return { betweenSets: 0, after: rest };
+  if (setCount(exercise) > 1) return { betweenSets: rest, after: 0 };
+  // Older coach rows used the same 30 for the default and an entered value.
+  // New coach and imported rows record when the value was actually specified.
+  const after = rest === 30 && !exercise.rest_is_explicit ? 0 : rest;
+  return { betweenSets: 0, after };
+}
+
 export function getWorkoutSteps(blocks) {
   return blocks.flatMap((block, blockIndex) => {
+    const hasNextBlock = blockIndex < blocks.length - 1;
+    if (block.type === 'warmup') {
+      return block.exercises.flatMap((exercise, exerciseIndex) => {
+        const { betweenSets, after } = getWarmupRest(exercise, block);
+        const lastExercise = exerciseIndex === block.exercises.length - 1;
+        const transitionRest = lastExercise && !hasNextBlock
+          ? 0 : after + (lastExercise ? block.restAfter : 0);
+        const base = { exercise, exerciseIndex, block, blockIndex, round: null };
+        if (!betweenSets) return [{ ...base, restSecs: transitionRest }];
+        const sets = setCount(exercise);
+        return Array.from({ length: sets }, (_, index) => ({
+          ...base, setNumber: index + 1, restSecs: index < sets - 1 ? betweenSets : transitionRest,
+        }));
+      });
+    }
+
     if (!block.runsRounds) {
       return block.exercises.map((exercise, exerciseIndex) => ({
         exercise, exerciseIndex, block, blockIndex, round: null,
@@ -76,17 +117,22 @@ export function getWorkoutSteps(blocks) {
 
     const steps = [];
     for (let round = 1; round <= block.sets; round++) {
-      const exercises = block.exercises.filter(exercise => setCount(exercise) >= round);
+      // An explicit circuit round count applies to the full circuit. Legacy
+      // rounds still respect each exercise's own set count.
+      const exercises = block.configuredRounds
+        ? block.exercises : block.exercises.filter(exercise => setCount(exercise) >= round);
+      const isLastRound = round === block.sets;
+      const betweenExercises = block.configured
+        ? exercises.slice(0, -1).reduce((total, exercise) => total + (seconds(exercise.rest_secs) ?? 0), 0)
+        : 0;
+      const restAfterRound = isLastRound
+        ? (hasNextBlock ? block.restAfter + betweenExercises : 0)
+        : block.restBetweenRounds + betweenExercises;
       exercises.forEach((exercise, index) => {
         const endsRound = index === exercises.length - 1;
-        let restSecs = block.configured ? seconds(exercise.rest_secs) ?? 0 : 0;
-        if (endsRound) {
-          restSecs = round < block.sets
-            ? block.restBetweenRounds
-            : blockIndex < blocks.length - 1 ? block.restAfter : 0;
-        }
         steps.push({
-          exercise, exerciseIndex: block.exercises.indexOf(exercise), block, blockIndex, round, endsRound, restSecs,
+          exercise, exerciseIndex: block.exercises.indexOf(exercise), block, blockIndex, round, endsRound,
+          restSecs: endsRound ? restAfterRound : 0,
         });
       });
     }

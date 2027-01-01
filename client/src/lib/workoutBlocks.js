@@ -33,8 +33,11 @@ export function getWorkoutBlocks(exercises, blockSettings) {
   for (const exercise of exercises) {
     const type = blockType(exercise.group_type);
     const rawLabel = exercise.group_label?.trim();
-    // Some imports store a shared B, others store B1/B2/B3.
-    const label = ROUND_BLOCKS.has(type) ? rawLabel?.replace(/^([A-Z]+)\d+$/i, '$1') : rawLabel;
+    // Some imports use B1/B2/B3, or put the same qualifier on each slot.
+    // Leave sub-labels like A1A alone so a standalone opener stays separate.
+    const label = ROUND_BLOCKS.has(type)
+      ? rawLabel?.replace(/^([A-Z]+)\d+(\s+\([^()]+\))?$/i, '$1$2')
+      : rawLabel;
     const last = blocks.at(-1);
 
     if (label && last?.label === label && last.type === type) {

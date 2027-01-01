@@ -442,9 +442,11 @@ export default function WorkoutOverview({ workoutId, onBack, previewMode = false
           {hasWarmup && <h2 className="workout-section-heading">{warmup ? 'Warm-up' : 'Main workout'}</h2>}
           <div className={warmup ? 'workout-warmup-card' : undefined}>
             {blocks.map(({ block: group, index: gi }) => {
-              const blockColor = getBlockColor(group.type);
-              const blockLabel = getBlockLabel(group.type, group.label, group.sets);
-              const blockHelp = BLOCK_HELP[group.type === 'regular' ? 'standard' : group.type];
+              const soloRound = !group.runsRounds && ['superset', 'triset', 'giant', 'circuit'].includes(group.type);
+              const displayType = soloRound ? 'standard' : group.type;
+              const blockColor = getBlockColor(displayType);
+              const blockLabel = getBlockLabel(displayType, group.label, group.sets);
+              const blockHelp = BLOCK_HELP[displayType === 'regular' ? 'standard' : displayType];
               const hasNextBlock = gi < groups.length - 1;
               const roundSteps = plannedRoundRest.filter(step => step.blockIndex === gi);
               const betweenRounds = roundSteps.slice(0, -1);

@@ -65,3 +65,18 @@ test('an invalid configured round count falls back to the exercise prescription'
     [1, 1, 0], [2, 1, 35], [1, 2, 0],
   ]);
 });
+
+test('optional numbered exercises form a round and a letter-suffixed opener stays separate', () => {
+  const blocks = getWorkoutBlocks([
+    exercise(1, 'superset', 'A1A', 1, 30),
+    exercise(2, 'superset', 'A1', 5, 60),
+    exercise(3, 'superset', 'A2', 5, 60),
+    exercise(4, 'superset', 'F1 (Extra)', 3, 45),
+    exercise(5, 'superset', 'F2 (Extra)', 3, 45),
+  ]);
+  assert.deepEqual(blocks.map(block => [block.label, block.runsRounds, block.exercises.length]), [
+    ['A1A', false, 1], ['A', true, 2], ['F (Extra)', true, 2],
+  ]);
+  assert.deepEqual(getWorkoutSteps(blocks).filter(step => step.block.label === 'F (Extra)').map(step => step.restSecs),
+    [0, 45, 0, 45, 0, 0]);
+});

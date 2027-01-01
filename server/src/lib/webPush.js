@@ -71,15 +71,17 @@ export function queueReminderPush(userId, kind, localDate) {
 
 export function queueTestPush(subscriptionId) {
   const now = Math.floor(Date.now() / 1000);
+  const testId = String(now);
   pool.transaction(() => {
     for (const [kind, delay] of [['workout_reminder', 12], ['weekly_checkin', 17]]) {
       pool.query(`
         INSERT OR IGNORE INTO web_push_deliveries
           (subscription_id, kind, occurrence, is_test, available_at, expires_at)
         VALUES (?, ?, ?, 1, ?, ?)
-      `, [subscriptionId, kind, String(now), now + delay, now + 180]);
+      `, [subscriptionId, kind, testId, now + delay, now + 180]);
     }
   });
+  return testId;
 }
 
 function finishDelivery(id) {
@@ -115,6 +117,7 @@ async function sendDelivery(job, vapidDetails) {
     ...reminder,
     title: job.is_test ? `Test: ${reminder.title}` : reminder.title,
     tag: `am-${job.kind}-${job.occurrence}`,
+    ...(job.is_test ? { testId: job.occurrence, testKind: job.kind } : {}),
   };
   try {
     await webPush.sendNotification(

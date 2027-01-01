@@ -65,8 +65,8 @@ router.post('/test', testLimiter, (req, res) => {
     SELECT id FROM web_push_subscriptions WHERE user_id = ? AND session_id = ? AND endpoint = ?
   `, [req.user.id, req.user.sid, typeof req.body?.endpoint === 'string' ? req.body.endpoint : '']).rows[0];
   if (!subscription) return res.status(409).json({ error: 'Turn on phone notifications on this device first.' });
-  queueTestPush(subscription.id);
-  res.status(202).json({ queued: true });
+  const testId = queueTestPush(subscription.id);
+  res.status(202).json({ queued: true, testId });
 });
 
 export default router;

@@ -12,6 +12,7 @@ export default function PushReminderSettings() {
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [test, setTest] = useState(null);
   const [permission, setPermission] = useState(() => globalThis.Notification?.permission);
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent)
     || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -53,6 +54,39 @@ export default function PushReminderSettings() {
       window.removeEventListener('focus', checkPermission);
     };
   }, [token, needsInstall, supported]);
+
+  useEffect(() => {
+    if (!test || !('caches' in window)) return;
+    let active = true;
+    const checkReceipts = async () => {
+      try {
+        const cache = await caches.open('ams-push-test-receipts');
+        const results = await Promise.all(['workout_reminder', 'weekly_checkin'].map(async kind => {
+          const reply = await cache.match(`/push-test-receipts/${kind}`);
+          return await reply?.text() === test.id;
+        }));
+        if (!active) return;
+        if (results.every(Boolean)) {
+          setMessage('Both test notifications reached this device.');
+          setTest(null);
+        } else if (Date.now() >= test.deadline) {
+          const received = results.filter(Boolean).length;
+          setMessage(`${received} of 2 tests confirmed on this device.`);
+          setTest(null);
+        }
+      } catch {
+        if (active) setTest(null);
+      }
+    };
+    const timer = setInterval(checkReceipts, 2500);
+    document.addEventListener('visibilitychange', checkReceipts);
+    checkReceipts();
+    return () => {
+      active = false;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', checkReceipts);
+    };
+  }, [test]);
 
   const turnOn = async () => {
     setBusy(true);
@@ -105,8 +139,9 @@ export default function PushReminderSettings() {
         setEnabled(false);
         throw new Error('Turn on notifications on this device to send another test.');
       }
-      await request('test', { method: 'POST', body: JSON.stringify({ endpoint: subscription.endpoint }) });
-      setMessage('Two test notifications are queued. Go to the Home Screen and look for them in about 20 seconds.');
+      const { testId } = await request('test', { method: 'POST', body: JSON.stringify({ endpoint: subscription.endpoint }) });
+      setTest({ id: testId, deadline: Date.now() + 185000 });
+      setMessage('Two tests are queued. Check the Home Screen for them in about 20 seconds.');
     } catch (error) {
       setMessage(error.message);
     } finally {

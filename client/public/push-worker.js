@@ -1,15 +1,26 @@
+self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
+self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+
 self.addEventListener('push', event => {
   if (!event.data) return;
   let message;
   try { message = event.data.json(); }
   catch { return; }
 
-  event.waitUntil(self.registration.showNotification(message.title || 'Ageless Movement', {
-    body: message.body,
-    icon: '/am-logo-192.png',
-    tag: message.tag,
-    data: { url: message.url },
-  }));
+  event.waitUntil((async () => {
+    await self.registration.showNotification(message.title || 'Ageless Movement', {
+      body: message.body,
+      icon: '/am-logo-192.png',
+      tag: message.tag,
+      data: { url: message.url },
+    });
+
+    // Keep the latest confirmation for each test on this device only.
+    if (message.testId && ['workout_reminder', 'weekly_checkin'].includes(message.testKind)) {
+      const receipts = await caches.open('ams-push-test-receipts');
+      await receipts.put(`/push-test-receipts/${message.testKind}`, new Response(message.testId));
+    }
+  })());
 });
 
 self.addEventListener('notificationclick', event => {
